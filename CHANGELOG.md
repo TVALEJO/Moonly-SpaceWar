@@ -1,5 +1,11 @@
 # Cambios
 
+## [2.1.2] - 2026-12-01
+
+### Corregido
+- Anuncio obligatorio colgado (el vídeo deja de cargar y no avanza ni con play, ni sin el bot, ni con el juego en primer plano): si la barra de progreso no avanza en 4 minutos, el bot cierra el juego y lo vuelve a abrir con su acceso directo del menú Inicio, y sigue jugando Ranked. Antes cada atasco así costaba unos 50 minutos.
+- Cualquier pantalla desconocida más de 10 minutos también reinicia el juego.
+
 ## [2.1.1] - 2026-12-01
 
 ### Corregido

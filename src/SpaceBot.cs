@@ -159,7 +159,7 @@ public static class SpaceBot {
     } catch (Exception ex) { Log("No se pudo analizar el patrón: " + ex.Message); }
   }
   static double prevTX = -9999, prevTY = -9999;
-  static long lastVidSig = 0, rewSig = 0; static DateTime rewSince = DateTime.Now, skipT = DateTime.MinValue;
+  static long lastVidSig = 0, rewSig = 0; static DateTime rewSince = DateTime.Now, skipT = DateTime.MinValue, rewProgSince = DateTime.Now; static int rewProg = -1;
   static System.Diagnostics.Stopwatch clk = System.Diagnostics.Stopwatch.StartNew();
   static System.Collections.Generic.List<string> traces = new System.Collections.Generic.List<string>();
   static System.Text.StringBuilder trSb = new System.Text.StringBuilder(); static double trPos0, trLast; static int trK;
@@ -305,6 +305,44 @@ public static class SpaceBot {
     for (int y = 78; y <= 92; y++) for (int x = 96; x <= 112; x++) if (Lum(x, y) > 200) bright++;
     for (int x = 90; x <= 220; x += 4) { int l = Lum(x, 72); if (l > 25 && l < 140) mid++; }
     return bright >= 10 && bright <= 120 && mid >= 18;
+  }
+  // ---- Reinicio del juego (anuncio colgado que nunca termina) ----
+  // Cierra la ventana del juego y lo vuelve a abrir con su acceso directo del menu Inicio
+  // ("Google Play Games\Space Shooter*.lnk").
+  public static int Restarts;
+  static string FindShortcut() {
+    foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) }) {
+      try {
+        foreach (var f in System.IO.Directory.GetFiles(root, "Space Shooter*.lnk", System.IO.SearchOption.AllDirectories)) return f;
+      } catch { }
+    }
+    return null;
+  }
+  static bool RestartGame(string why) {
+    string lnk = FindShortcut();
+    if (lnk == null) { Log("No encuentro el acceso directo de Space Shooter para reiniciarlo (" + why + ")."); return false; }
+    Restarts++;
+    Log("Reinicio el juego: " + why);
+    ReleaseAll();
+    PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);   // WM_CLOSE
+    for (int i = 0; i < 40 && FindGame() != IntPtr.Zero && !StopReq; i++) Thread.Sleep(500);
+    Thread.Sleep(3000);
+    try { System.Diagnostics.Process.Start(lnk); } catch (Exception ex) { Log("No se pudo abrir el juego: " + ex.Message); return false; }
+    IntPtr nh = IntPtr.Zero;
+    for (int i = 0; i < 120 && nh == IntPtr.Zero && !StopReq; i++) { Thread.Sleep(1000); nh = FindGame(); }
+    if (nh == IntPtr.Zero) { Log("El juego no ha vuelto a abrirse."); return false; }
+    hwnd = nh;
+    for (int i = 0; i < 25 && !StopReq; i++) Thread.Sleep(1000);   // carga del juego
+    RECT r2; GetWindowRect(hwnd, out r2);
+    if (r2.R - r2.L != W || r2.B - r2.T != H) Log("Aviso: el juego ha vuelto con otro tamaño de ventana.");
+    Log("Juego reabierto.");
+    return true;
+  }
+  // Barra de progreso del anuncio obligatorio: cuantos pixeles amarillos hay (sube si avanza)
+  static int RewardedProgress() {
+    int r, g, b, n = 0;
+    for (int x = 66; x < 620; x += 2) { Rgb(x, 44, out r, out g, out b); if (r > 230 && g > 160 && g < 220 && b < 90) n++; }
+    return n;
   }
   // Boton de saltar anuncio: pestana gris (~190,190,190) con dos triangulos blancos "▶▶" dentro.
   // Se busca en toda la pantalla: zona gris uniforme de 50-160 px con un icono blanco en el centro.
@@ -532,6 +570,7 @@ public static class SpaceBot {
     double frozenX = -1, frozenY = -1; DateTime frozenSince = DateTime.Now;
     int unknownN = 0; DateTime lastUnknownSave = DateTime.MinValue;
     DateTime lastKnown = DateTime.Now, lastAdClick = DateTime.MinValue, mapSeen = DateTime.MinValue, lastPlayClick = DateTime.MinValue;
+    DateTime lastRestartT = DateTime.MinValue;
     int playTries = 0, fallbackN = 0; DateTime lastMoved = DateTime.Now, lastOwnShot = DateTime.Now, probeT = DateTime.Now;
     int xLastX = -100, xLastY = -100; DateTime xLastT = DateTime.MinValue, lastPanelT = DateTime.MinValue, shipT = DateTime.Now;
     var xBans = new System.Collections.Generic.List<long[]>();   // X falsas recordadas: x, y, hasta (ticks)
@@ -721,6 +760,11 @@ public static class SpaceBot {
           // Anuncios: NO tocar el video (tocarlo lo pausa y se queda congelado). Esperar a que
           // aparezca la X o "Skip" en una esquina superior; pulsarla cuando se vea 2 veces seguidas.
           double unk = (DateTime.Now - lastKnown).TotalSeconds;
+          // Cualquier pantalla desconocida mas de 10 min (anuncio sin salida): reiniciar el juego
+          if (unk > 600 && (DateTime.Now - lastRestartT).TotalSeconds > 600) {
+            lastRestartT = DateTime.Now;
+            if (RestartGame("10 min en una pantalla que no reconozco")) { lastKnown = DateTime.Now; haveShip = false; continue; }
+          }
           bool xFound = unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > 3 && FindAdClose(out ax, out ay);
           // Una "X" que ya pulsamos y sigue ahi no es una X (logo, dibujo del anuncio): ignorarla 90 s
           if (xFound) foreach (var bnx in xBans) if (DateTime.Now.Ticks < bnx[2] && Math.Abs(ax - bnx[0]) < 12 && Math.Abs(ay - bnx[1]) < 12) { xFound = false; break; }
@@ -760,6 +804,13 @@ public static class SpaceBot {
           // del video (lejos de "Conoce mas") para que aparezcan sus controles y luego play.
           else if (RewardedAd()) {
             Status = "Anuncio obligatorio: espero a que termine";
+            // Si la barra de progreso no avanza en 4 minutos, el video esta colgado (no carga): reiniciar el juego
+            int prog = RewardedProgress();
+            if (prog != rewProg) { rewProg = prog; rewProgSince = DateTime.Now; }
+            else if ((DateTime.Now - rewProgSince).TotalSeconds > 240) {
+              rewProgSince = DateTime.Now;
+              if (RestartGame("el anuncio obligatorio lleva 4 min sin avanzar")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; continue; }
+            }
             long sig2 = 0; for (int yy = 150; yy <= 750; yy += 15) for (int xx3 = 160; xx3 <= 530; xx3 += 20) sig2 = sig2 * 31 + Lum(xx3, yy) / 8;
             if (sig2 != rewSig) { rewSig = sig2; rewSince = DateTime.Now; }
             else if ((DateTime.Now - rewSince).TotalSeconds > 10 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - skipT).TotalSeconds > 20) {
