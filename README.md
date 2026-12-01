@@ -12,6 +12,10 @@ Requisitos:
 
 > Solo funciona en Windows: el juego corre en Google Play Games para PC, que no existe en macOS.
 
+### Actualizaciones automáticas
+
+Desde la 2.2.0 solo hay que descargarlo una vez. Al abrir el panel, y cada 30 minutos, mira si hay una Release nueva en GitHub. Si la hay, descarga el `.exe`, comprueba su huella SHA-256 con la de la Release, cambia el `.exe` por el nuevo y se vuelve a abrir solo. Si el bot estaba jugando, sigue jugando. Se puede apagar en **Ajustes → Actualizar automáticamente**.
+
 ## Cómo usarlo
 
 1. Abre Space Shooter en Google Play Games.

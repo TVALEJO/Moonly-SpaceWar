@@ -1,5 +1,16 @@
 # Cambios
 
+## [2.2.0] - 2026-12-01
+
+### Nuevo
+- **Actualización automática desde GitHub**: al abrir el panel y cada 30 min mira la última Release. Si hay una versión nueva la descarga, comprueba su huella SHA-256, cambia el `.exe` y se vuelve a abrir solo (si el bot estaba jugando, sigue). Se apaga en Ajustes → Actualizar automáticamente.
+- Cada Release incluye `MoonlySpaceWar.exe.sha256`.
+
+### Corregido
+- **Anuncios jugables con ▶| casi transparente** encima del logo (Gossip Harbor, War Robots): se reconoce por su forma y se pulsa antes que cualquier X, porque el detector de X confundía letras del logo con una X.
+- **La X de los anuncios ya no se bloquea por error**: un banner es solo una tira arriba con un borde recto y el juego (o la moneda del menú) justo debajo. Antes el fondo oscuro de algunos anuncios parecía el juego y la X nunca se pulsaba.
+- **RANKEDS**: el botón abre primero un anuncio obligatorio. Si tras el anuncio el juego vuelve al menú sin empezar la misión (pasa igual tocando a mano), el bot lo dice y reintenta cada 10 min en vez de ver anuncios sin parar. Cada intento toca un punto distinto de la parte de arriba del botón.
+
 ## [2.1.5] - 2026-12-01
 
 ### Corregido

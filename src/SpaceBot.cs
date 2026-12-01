@@ -97,6 +97,29 @@ public static class SpaceBot {
     }
     return sp * 5 > n * 2;
   }
+  // Banner de verdad: tira de anuncio de ~70 px arriba con un borde horizontal recto de lado a lado
+  // (y~100-116) donde empieza el juego. Un anuncio a pantalla completa no tiene ese corte.
+  // Moneda amarilla del marcador del menu justo debajo del banner
+  static bool CoinHud() {
+    if (px == null) return false;
+    int cr, cg, cb; Rgb(118, 133, out cr, out cg, out cb);
+    return cr > 200 && cg > 140 && cb < 90;
+  }
+  static DateTime rankedPressT = DateTime.MinValue, rankedPauseUntil = DateTime.MinValue;
+  static int rankedBounces = 0, rankedPt = 0;
+  static bool BannerEdge() {
+    if (px == null) return true;
+    for (int y0 = 98; y0 <= 118; y0 += 2) {
+      int edge = 0, n = 0;
+      for (int x = PX0 + 4; x < PX1 - 4; x += 4) {
+        n++; int r1, g1, b1, r2, g2, b2;
+        Rgb(x, y0 - 4, out r1, out g1, out b1); Rgb(x, y0 + 4, out r2, out g2, out b2);
+        if (Math.Abs(r1 - r2) + Math.Abs(g1 - g2) + Math.Abs(b1 - b2) > 50) edge++;
+      }
+      if (edge * 10 > n * 7) return true;
+    }
+    return false;
+  }
   static void Click(int wx, int wy, int holdMs) { Click(wx, wy, holdMs, false); }
   static void Click(int wx, int wy, int holdMs, bool force) {
     if (!force && wy < 120 && TopBannerZone()) { Log(string.Format("Clic en ({0},{1}) bloqueado: ahí arriba hay un banner de anuncio", wx, wy)); return; }
@@ -343,6 +366,9 @@ public static class SpaceBot {
       if (w < 18 || w > 130) continue;
       int mx = (int)(sx / w), my = (int)(sy / w);
       if (!PlayBarShape(mx, my)) continue;
+      // En la esquina superior izquierda la forma ▶| basta: el circulo puede ser casi transparente y
+      // quedar encima del logo del anuncio (Gossip Harbor), asi que no se exige un disco gris uniforme
+      if (mx < 200 && my < 140) { ox = mx; oy = my; return true; }
       // anillo alrededor: sin blanco, gris neutro y uniforme (el disco)
       int ringW = 0, ringOk = 0, nr = 0, lmin = 999, lmax = 0;
       for (int a = 0; a < 24; a++) {
@@ -385,6 +411,8 @@ public static class SpaceBot {
       if (segs.Count > 0 && segs[segs.Count - 1][1] == i - 1) segs[segs.Count - 1][1] = i;
       else segs.Add(new[] { i, i });
     }
+    // fuera ruido: tramos de una sola columna con 1 pixel (brillos del fondo o del logo)
+    segs.RemoveAll(sg => sg[0] == sg[1] && c[sg[0]] <= 1);
     if (segs.Count != 2) return false;
     int t0 = segs[0][0], t1 = segs[0][1], b0 = segs[1][0], b1 = segs[1][1];
     int tw = t1 - t0 + 1, bw = b1 - b0 + 1, gap = b0 - t1 - 1;
@@ -454,13 +482,15 @@ public static class SpaceBot {
     return tot > 0 && col * 4 < tot;
   }
   // Clic en un anuncio con todas las protecciones. Devuelve false si no se hizo.
-  static bool AdClick(int x, int y, int hold, string what) {
+  static bool AdClick(int x, int y, int hold, string what) { return AdClick(x, y, hold, what, true); }
+  // checkColor=false solo para botones ya reconocidos por su forma exacta (▶| de saltar)
+  static bool AdClick(int x, int y, int hold, string what, bool checkColor) {
     if (BrowserOpens >= 3) return false;   // ya abrio el navegador 3 veces: no se tocan mas anuncios en esta sesion
     if (DateTime.Now < adClicksBlockedUntil) return false;
     foreach (var f in forbidden) if (f[2] > DateTime.Now.Ticks && Math.Abs(f[0] - x) < 30 && Math.Abs(f[1] - y) < 30) return false;
     adClickTimes.RemoveAll(t => (DateTime.Now - t).TotalSeconds > 180);
     if (adClickTimes.Count >= 5) { Log("Demasiados clics en anuncios seguidos: paro de tocar 3 min."); adClicksBlockedUntil = DateTime.Now.AddMinutes(3); return false; }
-    if (!NeutralAround(x, y, 22)) { Log(string.Format("({0},{1}) parece un botón del anuncio (con color): no lo toco", x, y)); forbidden.Add(new long[] { x, y, DateTime.Now.AddMinutes(10).Ticks }); return false; }
+    if (checkColor && !NeutralAround(x, y, 22)) { Log(string.Format("({0},{1}) parece un botón del anuncio (con color): no lo toco", x, y)); forbidden.Add(new long[] { x, y, DateTime.Now.AddMinutes(10).Ticks }); return false; }
     string before = BrowserState(); bool fgBefore = ForegroundIsBrowser();
     Log(string.Format("{0} en ({1},{2})", what, x, y));
     // force: la X o el boton ya se han reconocido; la franja de arriba no se bloquea aqui (la pastilla
@@ -470,7 +500,7 @@ public static class SpaceBot {
     // Franja de arriba: solo se bloquea si es un BANNER, es decir, una tira de anuncio con el juego visible
     // justo debajo. En un anuncio de pantalla completa (barra gris "Ad 1 of 2", video) la X si se pulsa.
     bool force = true;
-    if (y < 120 && GameBelow() && (LeftBanner() || TopBannerZone())) { Log(string.Format("({0},{1}) está en el banner de arriba: no lo toco", x, y)); return false; }
+    if (y < 120 && BannerEdge() && (GameBelow() || CoinHud()) && (LeftBanner() || TopBannerZone())) { Log(string.Format("({0},{1}) está en el banner de arriba: no lo toco", x, y)); return false; }
     Click(x, y, hold, force); adClickTimes.Add(DateTime.Now);
     Thread.Sleep(1800);
     if (BrowserState() != before || (!fgBefore && ForegroundIsBrowser())) {
@@ -874,9 +904,30 @@ public static class SpaceBot {
           lastKnown = DateTime.Now; continue;
         }
         if (auto && inMenu) {
+          // RANKEDS abre primero un anuncio obligatorio. Si tras el anuncio el juego vuelve al menu sin
+          // mostrar el panel de la mision, Ranked no esta disponible ahora (lo hace igual tocando a mano):
+          // tras 3 vueltas asi se espera 10 min en vez de ver anuncios sin parar.
+          if (rankedPressT != DateTime.MinValue && (DateTime.Now - rankedPressT).TotalSeconds > 15 && lastPanelT < rankedPressT) {
+            rankedBounces++; rankedPressT = DateTime.MinValue;
+            Log(string.Format("RANKEDS volvió al menú sin empezar la misión ({0} de 3)", rankedBounces));
+            if (rankedBounces >= 3) {
+              rankedBounces = 0; rankedPauseUntil = DateTime.Now.AddMinutes(10);
+              Log("El juego no deja entrar en Ranked ahora (vuelve al menú después del anuncio). Reintento en 10 min.");
+            }
+          }
+          if (lastPanelT > rankedPressT && rankedPressT != DateTime.MinValue) { rankedBounces = 0; rankedPressT = DateTime.MinValue; }
+          if (DateTime.Now < rankedPauseUntil) {
+            Status = string.Format("Ranked no disponible ahora: reintento en {0} min", Math.Max(1, (int)Math.Ceiling((rankedPauseUntil - DateTime.Now).TotalMinutes)));
+            Thread.Sleep(1000); lastKnown = DateTime.Now; continue;
+          }
           if ((DateTime.Now - lastPlayClick).TotalSeconds < 12) playTries++; else playTries = 0;
-          if (playTries >= 3) { Status = "Menú: RANKEDS no responde (¿sin energía?), espero"; Thread.Sleep(15000); playTries = 0; }
-          else { Log("Menú -> RANKEDS"); Click(345, 262, 250); lastPlayClick = DateTime.Now; Thread.Sleep(2500); }   // parte de arriba del boton (en el centro no responde)
+          if (playTries >= 3) { Status = "Menú: RANKEDS aún no responde (el anuncio no ha cargado), espero"; Thread.Sleep(15000); playTries = 0; }
+          else {
+            // parte de arriba del boton, variando el punto en cada intento
+            int[][] pts = { new[] { 345, 262 }, new[] { 300, 262 }, new[] { 390, 258 }, new[] { 345, 250 } };
+            var pt = pts[rankedPt++ % pts.Length];
+            Log("Menú -> RANKEDS"); Click(pt[0], pt[1], 300); lastPlayClick = DateTime.Now; rankedPressT = DateTime.Now; Thread.Sleep(2500);
+          }
         }
         else { if (inMenu) Status = "Menú principal: empieza tú la partida"; Thread.Sleep(200); }
         lastKnown = DateTime.Now; continue;
@@ -937,6 +988,13 @@ public static class SpaceBot {
           if (unk > 600 && (DateTime.Now - lastRestartT).TotalSeconds > 600) {
             lastRestartT = DateTime.Now;
             if (RestartGame("10 min en una pantalla que no reconozco")) { lastKnown = DateTime.Now; haveShip = false; continue; }
+          }
+          // Primero el boton ▶| de saltar (anuncios jugables): si esta, va antes que cualquier "X", porque el
+          // detector de X confunde letras del logo del anuncio con una X
+          int skX, skY;
+          if (unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > 6 && (DateTime.Now - skipT).TotalSeconds > 10 && SkipCircle(out skX, out skY)) {
+            if (AdClick(skX, skY, 90, "Anuncio jugable -> saltar (▶|)", false)) lastAdClick = DateTime.Now;
+            skipT = DateTime.Now; continue;
           }
           bool xFound = unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > 3 && FindAdClose(out ax, out ay);
           // Una "X" que ya pulsamos y sigue ahi no es una X (logo, dibujo, boton del anuncio): no se vuelve a tocar
