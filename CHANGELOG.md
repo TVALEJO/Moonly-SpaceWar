@@ -1,5 +1,14 @@
 # Cambios
 
+## [2.1.5] - 2026-12-01
+
+### Corregido
+- **Se atascaba en todos los anuncios**: las X que una vez no se podían pulsar (límite de clics, banner) quedaban prohibidas para toda la sesión. Ahora las prohibiciones caducan (1 a 10 min); solo el sitio que abrió el navegador queda prohibido para siempre.
+- El bloqueo de banners solo actúa si es un banner de verdad (una tira de anuncio con el juego visible debajo). En los anuncios de pantalla completa (barra gris "Ad 1 of 2") la X vuelve a pulsarse.
+- Anuncio jugable de War Robots: se detecta el círculo pequeño ▶| arriba a la izquierda y se pulsa; después sale la X.
+- El contador de avisos del título del navegador ("(14) YouTube") ya no da falsas alarmas.
+- Capturas de impactos: 6 fotos por impacto y como mucho 50 impactos y 100 pantallas desconocidas por sesión (una sesión larga llegaba a 4 GB).
+
 ## [2.1.4] - 2026-12-01
 
 ### Corregido
