@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comprobar que la version del codigo coincide con el tag
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $code = (Select-String -Path src/Panel.cs -Pattern 'AppVersion = "([0-9.]+)"').Matches[0].Groups[1].Value
+          if ($tag -ne $code) { throw "El tag v$tag no coincide con AppVersion $code en src/Panel.cs" }
+      - name: Compilar MoonlySpaceWar.exe
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File build.ps1
+      - name: Publicar la Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "CHANGELOG.md"
+          $tag = "${{ github.ref_name }}"
+          $body = ""
+          if (Test-Path $notes) {
+            $txt = Get-Content $notes -Raw
+            $m = [regex]::Match($txt, "(?ms)^## \[?$([regex]::Escape($tag.TrimStart('v')))\]?.*?(?=^## |\z)")
+            if ($m.Success) { $body = $m.Value }
+          }
+          if (-not $body) { $body = "Version $tag" }
+          Set-Content release-notes.md $body -Encoding utf8
+          gh release create $tag MoonlySpaceWar.exe --title "Moonly SpaceWar $tag" --notes-file release-notes.md
