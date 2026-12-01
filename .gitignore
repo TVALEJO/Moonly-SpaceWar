@@ -13,3 +13,6 @@ capturas/
 
 # Version antigua en PowerShell (sustituida por src/)
 space_bot.ps1
+
+# Partidas grabadas (datos de cada usuario)
+partidas/

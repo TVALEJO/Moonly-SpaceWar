@@ -23,7 +23,11 @@ public static class SpaceBot {
   // ---- Control desde el panel ----
   public static volatile bool StopReq, PauseReq, Running;
   public static volatile string Status = "Detenido";
-  public static volatile int Games;
+  public static volatile int Games, Hits;
+  public static int GameMode = 0;        // 0 = Ranked, 1 = Play (partida normal con jefe)
+  public static int Strategy = 0;        // 0 = juega por si mismo, 1 = usa el patron aprendido de Ranked
+  public static string RecordDir = "";   // si no esta vacio, graba cada partida (para estudiar el patron)
+  public static string PatternDir = "";  // carpeta con las partidas grabadas de las que se aprende el patron
   public static double Fps;
   public static bool WantPreview = true;
   public static double ChaseW = 0.6;     // agresividad: cuanto persigue al enemigo
@@ -123,6 +127,9 @@ public static class SpaceBot {
   static double latPos; static bool latWait;
   static string LatText() { var l = new System.Collections.Generic.List<double>(rawLat); l.Sort(); if (l.Count == 0) return "-"; return string.Format("{0:0.00}/{1:0.00}/{2:0.00}s (n={3})", l[l.Count / 4], l[l.Count / 2], l[l.Count * 3 / 4], l.Count); }
   static int prevDirX, prevDirY;
+  // Grabador / impactos
+  static bool phaseArmed; static int phaseNum; static double phaseStart, lastRecT, lastHitT = -9;
+  static long hitSaveAt; static System.IO.StreamWriter rec;
   static double prevTX = -9999, prevTY = -9999;
   static long lastVidSig = 0;
   static System.Diagnostics.Stopwatch clk = System.Diagnostics.Stopwatch.StartNew();
@@ -238,7 +245,9 @@ public static class SpaceBot {
   static bool MainMenu() { return BrightGreen(150, 480) && BrightGreen(540, 480) && Red(250, 833); }
   // Mapa de niveles (modo practica): lineas blancas que unen las casillas 1-2 y 2-3
   static bool Line(int x, int y) { int r, g, b; Rgb(x, y, out r, out g, out b); return r > 220 && g > 210 && b > 200; }
-  static bool LevelMap() { return Line(315, 267) && Line(440, 340); }
+  // Mapa de niveles: lineas blancas entre casillas Y fondo azul (antes un video claro de anuncio pasaba por mapa)
+  static bool BlueBg(int x, int y) { int r, g, b; Rgb(x, y, out r, out g, out b); return b > 90 && b > r + 70 && b > g + 50; }
+  static bool LevelMap() { return Line(315, 267) && Line(440, 340) && BlueBg(90, 700) && BlueBg(150, 850); }
   // Casillas: centro y punto interior izquierdo (rojo = bloqueada, azul = desbloqueada)
   static readonly int[,] Tiles = { {193,265,128,265}, {438,265,373,265}, {438,418,373,418},
                                    {250,541,185,541}, {467,627,402,627}, {470,793,405,793} };
@@ -456,6 +465,16 @@ public static class SpaceBot {
     var xBans = new System.Collections.Generic.List<long[]>();   // X falsas recordadas: x, y, hasta (ticks)
     DateTime start = DateTime.Now, lastLog = DateTime.Now; int frames = 0, lastFrames = 0;
     Log("Bot activo. F8 = pausa, F9 = parar.");
+    Hits = 0; phaseNum = 0; phaseStart = clk.Elapsed.TotalSeconds;
+    if (RecordDir != null && RecordDir.Length > 0) {
+      try {
+        System.IO.Directory.CreateDirectory(RecordDir);
+        string rf = System.IO.Path.Combine(RecordDir, "partida_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".csv");
+        rec = new System.IO.StreamWriter(rf, false, System.Text.Encoding.UTF8); rec.AutoFlush = true;
+        rec.WriteLine("fase,t,tipo,x,y,vx,vy,r");
+        Log("Grabando la partida en " + rf);
+      } catch (Exception ex) { Log("No se pudo crear la grabación: " + ex.Message); rec = null; }
+    }
     DateTime lastPrev = DateTime.MinValue;
 
     while (true) {
@@ -503,7 +522,10 @@ public static class SpaceBot {
             int k2 = panelTries % xs.Length; panelTries++;
             int by2 = btnNext ? (panelTries % 2 == 0 ? 440 : 432) : (panelTries % 2 == 0 ? 492 : 486);
             if (panelTries > 1) Log(string.Format("  (intento {0}: toque en {1},{2} de {3} ms)", panelTries, xs[k2], by2, holds[k2]));
-            Click(xs[k2], by2, holds[k2]); panelSeenN = 0; Thread.Sleep(2500);
+            Click(xs[k2], by2, holds[k2]); panelSeenN = 0;
+            // Reloj de fase para el grabador: la fase empieza en la primera captura de juego tras este boton
+            phaseArmed = true; phaseNum = btnNext ? phaseNum + 1 : 1;
+            Thread.Sleep(2500);
           } else Thread.Sleep(400);
           lastKnown = DateTime.Now; lastPanelT = DateTime.Now; continue;
         }
@@ -549,13 +571,27 @@ public static class SpaceBot {
         // Automatico: siempre Ranked (boton RANKEDS del menu), nunca ¡PLAY!
         // Un anuncio grande puede tapar la mitad de arriba del menu (encima de RANKEDS): entonces NO se
         // pulsa RANKEDS (caeria en el anuncio y abriria la web del anunciante). Se busca su X o se espera.
-        if (auto && inMenu && !RankedsVisible()) {
+        if (auto && GameMode == 0 && inMenu && !RankedsVisible()) {
           int mx, my;
           Status = "Menú tapado por un anuncio: espero su X";
           if ((DateTime.Now - lastAdClick).TotalSeconds > 4 && FindAdClose(out mx, out my)) {
             Log(string.Format("Anuncio encima del menú -> X en ({0},{1})", mx, my));
             Click(mx, my); lastAdClick = DateTime.Now; Thread.Sleep(1500);
           } else Thread.Sleep(400);
+          lastKnown = DateTime.Now; continue;
+        }
+        // Modo Play (partida normal): ¡PLAY! y luego el nivel mas alto desbloqueado del mapa
+        if (auto && GameMode == 1 && (inMenu || inMap)) {
+          if (inMenu) {
+            if ((DateTime.Now - lastPlayClick).TotalSeconds < 12) playTries++; else playTries = 0;
+            if (playTries >= 3) { Status = "Menú: ¡PLAY! no responde, espero"; Thread.Sleep(8000); playTries = 0; }
+            else { Log("Menú -> ¡PLAY!"); Click(343, 833, 150); lastPlayClick = DateTime.Now; Thread.Sleep(2500); }
+          } else if ((DateTime.Now - mapSeen).TotalSeconds > 2.5) { mapSeen = DateTime.Now; Thread.Sleep(600); }
+          else {
+            mapSeen = DateTime.MinValue; int lv = BestLevel();
+            Log("Mapa -> nivel " + (lv + 1)); Click(Tiles[lv, 0], Tiles[lv, 1], 150);
+            phaseArmed = true; phaseNum = 0; Thread.Sleep(2500);
+          }
           lastKnown = DateTime.Now; continue;
         }
         if (auto && inMenu) {
@@ -970,6 +1006,35 @@ public static class SpaceBot {
         ResendKeys();
       }
 
+      // ---- Grabador: posicion de la nave y de todo lo detectado, con el tiempo desde el inicio de la fase ----
+      if (phaseArmed) { phaseArmed = false; phaseStart = clk.Elapsed.TotalSeconds; }
+      double tPhase = clk.Elapsed.TotalSeconds - phaseStart;
+      if (rec != null && (clk.Elapsed.TotalSeconds - lastRecT) >= 0.05) {
+        lastRecT = clk.Elapsed.TotalSeconds;
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        rec.WriteLine(string.Format(ci, "{0},{1:0.00},ship,{2:0},{3:0},0,0,0", phaseNum, tPhase, sx, sy));
+        foreach (var bl in cur) {
+          string ty = bl[5] == 0 ? "bullet" : bl[5] == 1 ? "enemy" : bl[5] == 2 ? "blue" : "fire";
+          if (bl[5] == 2 && bl[3] < -600) continue;   // disparos propios: no interesan
+          rec.WriteLine(string.Format(ci, "{0},{1:0.00},{2},{3:0},{4:0},{5:0},{6:0},{7:0}", phaseNum, tPhase, ty, bl[0], bl[1], bl[2], bl[3], bl[4]));
+        }
+      }
+
+      // ---- Impactos: algo peligroso en el centro de la nave (en Ranked cada impacto resta 10 puntos) ----
+      bool hitNow = false;
+      foreach (var hz in hazards) {
+        if (hz[5] == 3) continue;
+        double hr = hz[5] == 1 ? hz[4] * 0.7 + 18 : 22;
+        double ddx = hz[0] - sx, ddy = hz[1] - sy;
+        if (ddx * ddx + ddy * ddy < hr * hr) { hitNow = true; break; }
+      }
+      if (hitNow && (clk.Elapsed.TotalSeconds - lastHitT) > 1.2) {
+        lastHitT = clk.Elapsed.TotalSeconds; Hits++;
+        Log(string.Format("Impacto #{0} (fase {1}, {2:0.0} s)", Hits, phaseNum, tPhase));
+        if (rec != null) rec.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1:0.00},hit,{2:0},{3:0},0,0,0", phaseNum, tPhase, sx, sy));
+        hitSaveAt = frames + 12;   // guardar el antes y un poco del despues
+      }
+
       if (debugDir != null && debugDir.Length > 0 && frames % 3 == 0) {
         using (Graphics dg = Graphics.FromImage(bmp)) {
           dg.DrawRectangle(Pens.Lime, (float)sx - 22, (float)sy - 22, 44, 44);
@@ -987,9 +1052,13 @@ public static class SpaceBot {
         }
         if (ring[ringPos] != null) ring[ringPos].Dispose();
         ring[ringPos] = (Bitmap)bmp.Clone(); ringPos = (ringPos + 1) % ring.Length;
-        if ((DateTime.Now - lastSnap).TotalSeconds >= 4) {   // muestra periodica para analizar la partida
-          lastSnap = DateTime.Now;
-          bmp.Save(System.IO.Path.Combine(debugDir, "play" + (++snapN).ToString("000") + ".png"), ImageFormat.Png);
+      }
+      // Capturas solo cuando nos dan (antes era una foto cada 4 s, inutil en Ranked donde no se muere)
+      if (hitSaveAt > 0 && frames >= hitSaveAt && debugDir != null && debugDir.Length > 0) {
+        hitSaveAt = 0; snapN++;
+        for (int i = 0; i < ring.Length; i++) {
+          Bitmap f = ring[(ringPos + i) % ring.Length];
+          if (f != null) f.Save(System.IO.Path.Combine(debugDir, "impacto" + snapN.ToString("000") + "_" + i.ToString("00") + ".png"), ImageFormat.Png);
         }
       }
       playedFrames++;
@@ -1007,6 +1076,7 @@ public static class SpaceBot {
       });
     }
     ReleaseAll();
+    if (rec != null) { try { rec.Close(); } catch { } rec = null; }
     Status = "Detenido";
     Log("Bot detenido.");
   }
