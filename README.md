@@ -1,6 +1,6 @@
 # Moonly SpaceWar
 
-Bot para **Space Shooter** (Google Play Games en PC) con panel de control. Juega solo el modo **Ranked**: esquiva balas y enemigos, ataca, recoge las estrellas azules (escudo), pasa de fase y cierra los anuncios.
+Bot para **Space Shooter** (Google Play Games en PC) con panel de control al estilo Moonly. Juega **Ranked** o **Play** solo: esquiva balas y enemigos, ataca, recoge las estrellas azules (escudo), pasa de fase y cierra los anuncios.
 
 ## Descargar
 
@@ -15,17 +15,24 @@ Requisitos:
 ## Cómo usarlo
 
 1. Abre Space Shooter en Google Play Games.
-2. Abre `MoonlySpaceWar.exe` y elige el modo:
-   - **Automático**: juega Ranked de principio a fin (RANKEDS → oleadas → siguiente fase → menú) y cierra anuncios. Nunca pulsa ¡PLAY!.
+2. Abre `MoonlySpaceWar.exe` y elige el modo en el menú lateral:
+   - **Automático**: entra en la partida, juega, pasa de fase, vuelve a empezar y cierra los anuncios.
    - **Solo jugar**: solo mueve la nave; los menús los manejas tú.
-3. Pulsa el interruptor de arriba a la derecha.
+3. En **Ajustes del bot** elige:
+   - **Modo de juego**: *Ranked* (RANKEDS → todas las fases que pueda → menú) o *Play* (¡PLAY! → nivel más alto desbloqueado).
+   - **Estrategia**: *Por sí mismo*, *Automático* (usa el patrón grabado solo si las misiones Ranked se repiten) o *Patrón*.
+4. Pulsa el interruptor de arriba a la derecha.
 
 Funciona en segundo plano: no usa tu ratón ni tu teclado. El juego puede quedar detrás de otras ventanas, pero **no minimizado**.
 
 - **F8**: pausa / reanuda
 - **F9**: para el bot
 
-En **Ajustes del bot** puedes cambiar la agresividad, el margen de seguridad, un límite de tiempo y activar capturas de depuración (se guardan en `capturas/` junto al exe).
+Otros ajustes: agresividad, margen de seguridad, límite de tiempo, **capturas al recibir daño** (en `capturas/`) y **grabar partidas** (en `partidas/`).
+
+### ¿Ranked repite el patrón?
+
+El bot graba cada misión y las compara. En las pruebas, dos misiones Ranked coincidieron solo en un **45 %** de los enemigos (lo que coincidiría por casualidad con la pantalla llena) y ningún desfase de tiempo lo mejora: **las oleadas no se repiten**. Por eso, con la estrategia *Automático*, el bot juega por sí mismo. Si con más grabaciones el parecido superase el 75 %, empezaría a adelantarse a las oleadas solo.
 
 ## Compilar desde el código
 
@@ -40,9 +47,14 @@ Estructura:
 | Archivo | Qué es |
 |---|---|
 | `src/SpaceBot.cs` | El bot: lee la pantalla, detecta nave, balas, enemigos y premios, planifica la esquiva y maneja menús y anuncios |
-| `src/Panel.cs` | El panel (WinForms dibujado a mano, estilo cristal oscuro) |
+| `src/Panel.cs` | El panel (WinForms dibujado a mano, estilo Moonly Stream) |
+| `src/Pattern.cs` | Compara las misiones grabadas y aprende el patrón si se repite |
+| `tools/PatternTool.cs` | Herramienta para estudiar grabaciones (`compare`, `shift`, `build`) |
 | `assets/` | Logo e icono de la app |
 | `build.ps1` | Script de compilación |
+| `.github/workflows/` | CI: compila en cada push y publica la Release al crear un tag `vX.Y.Z` |
+
+Cambios de cada versión: [CHANGELOG.md](CHANGELOG.md).
 
 ## Aviso
 
