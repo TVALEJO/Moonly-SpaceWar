@@ -1,0 +1,15 @@
+# Ejecutables compilados: se publican en Releases, no en el codigo
+*.exe
+*.pdb
+*.zip
+
+# Datos personales de cada usuario (no se suben)
+ajustes.ini
+capturas/
+
+# Restos de pruebas
+*.log
+*.tmp
+
+# Version antigua en PowerShell (sustituida por src/)
+space_bot.ps1
