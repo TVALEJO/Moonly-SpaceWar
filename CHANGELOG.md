@@ -1,5 +1,12 @@
 # Cambios
 
+## [2.1.3] - 2026-12-01
+
+### Corregido
+- **Ya no abre páginas de anuncios en el navegador.** Se quitan todos los toques a ciegas (esquinas, centro del vídeo): caían sobre botones como INSTALL y abrían decenas de pestañas. Ahora solo se pulsa una X, el botón gris de saltar (▶▶), la pastilla ▶| o play cuando se ven de verdad y sobre fondo neutro (nunca sobre botones de color).
+- Si un clic hace aparecer el navegador, ese sitio queda prohibido y no se tocan anuncios durante 10 min; tras 3 veces, no se tocan más en la sesión. Máximo 5 clics en anuncios cada 3 min. Sin salida, solo Esc o reiniciar el juego.
+- RANKEDS se pulsa en la parte de arriba del botón (en el centro no respondía).
+
 ## [2.1.2] - 2026-12-01
 
 ### Corregido

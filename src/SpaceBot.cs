@@ -306,6 +306,61 @@ public static class SpaceBot {
     for (int x = 90; x <= 220; x += 4) { int l = Lum(x, 72); if (l > 25 && l < 140) mid++; }
     return bright >= 10 && bright <= 120 && mid >= 18;
   }
+  // ---- Seguridad en anuncios: nunca abrir el navegador ----
+  // Un clic en un anuncio puede abrir la web del anunciante. Antes de cada clic en un anuncio se cuenta cuantos
+  // procesos de navegador hay; si tras el clic aparecen mas (o el navegador pasa al frente), ese sitio queda
+  // prohibido para siempre y se dejan de hacer clics en anuncios durante 10 min (solo Esc o reiniciar el juego).
+  static readonly string[] Browsers = { "chrome", "msedge", "opera", "opera_gx", "brave", "firefox", "vivaldi", "launcher" };
+  static int BrowserProcs() {
+    int n = 0;
+    foreach (var b in Browsers) { try { n += System.Diagnostics.Process.GetProcessesByName(b).Length; } catch { } }
+    return n;
+  }
+  static bool ForegroundIsBrowser() {
+    try {
+      IntPtr fg = GetForegroundWindow(); if (fg == IntPtr.Zero) return false;
+      uint pid; GetWindowThreadProcessId(fg, out pid);
+      string name = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      foreach (var b in Browsers) if (name == b) return true;
+    } catch { }
+    return false;
+  }
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  static System.Collections.Generic.List<int[]> forbidden = new System.Collections.Generic.List<int[]>();
+  static System.Collections.Generic.List<DateTime> adClickTimes = new System.Collections.Generic.List<DateTime>();
+  static DateTime adClicksBlockedUntil = DateTime.MinValue;
+  public static int BrowserOpens;
+  // Zona neutra (gris/negro/blanco) alrededor del punto: las X y el boton de saltar estan sobre fondo neutro;
+  // los botones de anuncio (INSTALL azul, "Abrir tienda"...) tienen color.
+  static bool NeutralAround(int x, int y, int rad) {
+    int col = 0, tot = 0;
+    for (int dy = -rad; dy <= rad; dy += 3) for (int dx = -rad; dx <= rad; dx += 3) {
+      int px2 = x + dx, py2 = y + dy; if (px2 < 0 || py2 < 0 || px2 >= W || py2 >= H) continue;
+      int r, g, b; Rgb(px2, py2, out r, out g, out b); tot++;
+      int mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b));
+      if (mx - mn > 55 && mx > 90) col++;
+    }
+    return tot > 0 && col * 4 < tot;
+  }
+  // Clic en un anuncio con todas las protecciones. Devuelve false si no se hizo.
+  static bool AdClick(int x, int y, int hold, string what) {
+    if (BrowserOpens >= 3) return false;   // ya abrio el navegador 3 veces: no se tocan mas anuncios en esta sesion
+    if (DateTime.Now < adClicksBlockedUntil) return false;
+    foreach (var f in forbidden) if (Math.Abs(f[0] - x) < 30 && Math.Abs(f[1] - y) < 30) return false;
+    adClickTimes.RemoveAll(t => (DateTime.Now - t).TotalSeconds > 180);
+    if (adClickTimes.Count >= 5) { Log("Demasiados clics en anuncios seguidos: paro de tocar 3 min."); adClicksBlockedUntil = DateTime.Now.AddMinutes(3); return false; }
+    if (!NeutralAround(x, y, 22)) { Log(string.Format("({0},{1}) parece un botón del anuncio (con color): no lo toco", x, y)); forbidden.Add(new[] { x, y }); return false; }
+    int before = BrowserProcs(); bool fgBefore = ForegroundIsBrowser();
+    Log(string.Format("{0} en ({1},{2})", what, x, y));
+    Click(x, y, hold); adClickTimes.Add(DateTime.Now);
+    Thread.Sleep(1800);
+    if (BrowserProcs() > before || (!fgBefore && ForegroundIsBrowser())) {
+      BrowserOpens++; forbidden.Add(new[] { x, y });
+      adClicksBlockedUntil = DateTime.Now.AddMinutes(10);
+      Log(string.Format("¡Ese clic abrió el navegador! ({0},{1}) queda prohibido y no toco anuncios en 10 min.", x, y));
+    }
+    return true;
+  }
   // ---- Reinicio del juego (anuncio colgado que nunca termina) ----
   // Cierra la ventana del juego y lo vuelve a abrir con su acceso directo del menu Inicio
   // ("Google Play Games\Space Shooter*.lnk").
@@ -681,8 +736,7 @@ public static class SpaceBot {
           int mx, my;
           Status = "Menú tapado por un anuncio: espero su X";
           if ((DateTime.Now - lastAdClick).TotalSeconds > 4 && FindAdClose(out mx, out my)) {
-            Log(string.Format("Anuncio encima del menú -> X en ({0},{1})", mx, my));
-            Click(mx, my); lastAdClick = DateTime.Now; Thread.Sleep(1500);
+            AdClick(mx, my, 70, "Anuncio encima del menú -> X"); lastAdClick = DateTime.Now;
           } else Thread.Sleep(400);
           lastKnown = DateTime.Now; continue;
         }
@@ -703,7 +757,7 @@ public static class SpaceBot {
         if (auto && inMenu) {
           if ((DateTime.Now - lastPlayClick).TotalSeconds < 12) playTries++; else playTries = 0;
           if (playTries >= 3) { Status = "Menú: RANKEDS no responde (¿sin energía?), espero"; Thread.Sleep(15000); playTries = 0; }
-          else { Log("Menú -> RANKEDS"); Click(330, 282, 250); lastPlayClick = DateTime.Now; Thread.Sleep(2500); }
+          else { Log("Menú -> RANKEDS"); Click(345, 262, 250); lastPlayClick = DateTime.Now; Thread.Sleep(2500); }   // parte de arriba del boton (en el centro no responde)
         }
         else { if (inMenu) Status = "Menú principal: empieza tú la partida"; Thread.Sleep(200); }
         lastKnown = DateTime.Now; continue;
@@ -766,78 +820,51 @@ public static class SpaceBot {
             if (RestartGame("10 min en una pantalla que no reconozco")) { lastKnown = DateTime.Now; haveShip = false; continue; }
           }
           bool xFound = unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > 3 && FindAdClose(out ax, out ay);
-          // Una "X" que ya pulsamos y sigue ahi no es una X (logo, dibujo del anuncio): ignorarla 90 s
-          if (xFound) foreach (var bnx in xBans) if (DateTime.Now.Ticks < bnx[2] && Math.Abs(ax - bnx[0]) < 12 && Math.Abs(ay - bnx[1]) < 12) { xFound = false; break; }
+          // Una "X" que ya pulsamos y sigue ahi no es una X (logo, dibujo, boton del anuncio): no se vuelve a tocar
+          if (xFound) foreach (var bnx in xBans) if (Math.Abs(ax - bnx[0]) < 14 && Math.Abs(ay - bnx[1]) < 14) { xFound = false; break; }
           if (xFound) {
             if (Math.Abs(ax - adSeenX) < 8 && Math.Abs(ay - adSeenY) < 8) {
-              if (Math.Abs(ax - xLastX) < 12 && Math.Abs(ay - xLastY) < 12 && (DateTime.Now - xLastT).TotalSeconds < 8) {
-                xBans.RemoveAll(bnx => DateTime.Now.Ticks >= bnx[2]);
-                xBans.Add(new long[] { ax, ay, DateTime.Now.AddSeconds(60).Ticks });   // se recuerdan VARIAS X falsas
-                Log(string.Format("({0},{1}) no cierra nada: no es una X, la ignoro", ax, ay));
-              } else {
-                Log(string.Format("Anuncio -> X/Skip en ({0},{1})", ax, ay));
-                Click(ax, ay); lastAdClick = DateTime.Now; xLastX = ax; xLastY = ay; xLastT = DateTime.Now; Thread.Sleep(1500);
-              }
+              if (Math.Abs(ax - xLastX) < 14 && Math.Abs(ay - xLastY) < 14 && (DateTime.Now - xLastT).TotalSeconds < 8) {
+                xBans.Add(new long[] { ax, ay, DateTime.MaxValue.Ticks });   // prohibida toda la sesion
+                Log(string.Format("({0},{1}) no cierra nada: no es una X, no la vuelvo a tocar", ax, ay));
+              } else if (AdClick(ax, ay, 70, "Anuncio -> X")) {
+                lastAdClick = DateTime.Now; xLastX = ax; xLastY = ay; xLastT = DateTime.Now;
+              } else xBans.Add(new long[] { ax, ay, DateTime.MaxValue.Ticks });
               adSeenX = adSeenY = -100;
             } else { adSeenX = ax; adSeenY = ay; Thread.Sleep(250); }
           }
           else if (unk > 4 && (adSeenX != -100 || adSeenY != -100)) { adSeenX = adSeenY = -100; }   // sin X ahora: olvidar la vista antes
-          // (Quitado: tocar el video para "reanudarlo" era justo lo que lo pausaba y lo dejaba congelado)
-          // Sin X: los anuncios (sobre todo los jugables) tienen una pastilla "▶| Abrir tienda" que
-          // salta al final, donde aparece la X. Puede estar arriba a la izquierda o a la derecha.
-          // Ronda de intentos cada 12 s: izquierda, derecha, "atras".
-          // Boton gris de saltar "▶▶": pulsarlo (despues sale la X). Durante 20 s no se toca nada mas del
-          // anuncio (ni el video ni Esc) para no pausarlo ni congelarlo; si se pausa, solo play.
-          else if (unk > 2 && (DateTime.Now - lastAdClick).TotalSeconds > 2 && (DateTime.Now - skipT).TotalSeconds > 4 && SkipTab(out ax, out ay)) {
-            Log(string.Format("Anuncio -> botón saltar (▶▶) en ({0},{1})", ax, ay));
-            Click(ax, ay, 120); lastAdClick = DateTime.Now; skipT = DateTime.Now; Thread.Sleep(1500);
+          // Boton gris de saltar "▶▶": pulsarlo (despues sale la X). Durante 20 s no se toca nada mas.
+          else if (unk > 2 && (DateTime.Now - lastAdClick).TotalSeconds > 2 && (DateTime.Now - skipT).TotalSeconds > 6 && SkipTab(out ax, out ay)) {
+            if (AdClick(ax, ay, 120, "Anuncio -> botón saltar (▶▶)")) { lastAdClick = DateTime.Now; skipT = DateTime.Now; }
+            else skipT = DateTime.Now;
+          }
+          // Pastilla "▶|" (saltar al final) arriba a la izquierda, SOLO si se ve de verdad
+          else if (unk > 20 && (DateTime.Now - lastAdClick).TotalSeconds > 15 && (DateTime.Now - skipT).TotalSeconds > 20 && SkipPill()) {
+            if (AdClick(104, 85, 70, "Anuncio jugable -> saltar al final (▶|)")) lastAdClick = DateTime.Now;
+            skipT = DateTime.Now;
           }
           // Video de anuncio EN PAUSA (triangulo de play): darle a play para que termine y salga la X
           else if (unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > (RewardedAd() ? 4 : 8) && ((DateTime.Now - lastPanelT).TotalSeconds > 60 || RewardedAd())
                    && (PlayButton(out ax, out ay) || (PausedVideo() && (ax = 68) > 0 && (ay = 756) > 0))) {   // grande o pequeno (video vertical)
-            Log("Video de anuncio en pausa -> play");
-            Click(ax, ay); lastAdClick = DateTime.Now; Thread.Sleep(2000);
+            if (AdClick(ax, ay, 70, "Video de anuncio en pausa -> play")) lastAdClick = DateTime.Now; else lastAdClick = DateTime.Now;
           }
-          // Nunca cerca de un panel de Ranked visto hace poco, nunca a ciegas sobre el banner de arriba,
-          // y tras 5 min sin reconocer nada se deja de tocar (el juego podria haberse cerrado).
-          // Anuncio obligatorio "Ad N of M": no saltar. Solo si el video se congela mucho rato, un toque arriba
-          // del video (lejos de "Conoce mas") para que aparezcan sus controles y luego play.
+          // Anuncio obligatorio "Ad N of M": no se salta. Si la barra no avanza en 4 min, el video esta colgado: reiniciar
           else if (RewardedAd()) {
             Status = "Anuncio obligatorio: espero a que termine";
-            // Si la barra de progreso no avanza en 4 minutos, el video esta colgado (no carga): reiniciar el juego
             int prog = RewardedProgress();
             if (prog != rewProg) { rewProg = prog; rewProgSince = DateTime.Now; }
             else if ((DateTime.Now - rewProgSince).TotalSeconds > 240) {
               rewProgSince = DateTime.Now;
               if (RestartGame("el anuncio obligatorio lleva 4 min sin avanzar")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; continue; }
             }
-            long sig2 = 0; for (int yy = 150; yy <= 750; yy += 15) for (int xx3 = 160; xx3 <= 530; xx3 += 20) sig2 = sig2 * 31 + Lum(xx3, yy) / 8;
-            if (sig2 != rewSig) { rewSig = sig2; rewSince = DateTime.Now; }
-            else if ((DateTime.Now - rewSince).TotalSeconds > 10 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - skipT).TotalSeconds > 20) {
-              Log("Anuncio obligatorio congelado -> toque arriba del video para que salga play");
-              Click(250, 230); lastAdClick = DateTime.Now; rewSince = DateTime.Now; Thread.Sleep(1500);
-            }
           }
-          else if (unk > 15 && unk < 300 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - lastPanelT).TotalSeconds > 60 && (DateTime.Now - skipT).TotalSeconds > 20) {
-            // Orden: primero tocar el video (si esta negro/congelado: es lo que mas veces lo desbloquea),
-            // luego saltar izquierda, saltar derecha y "atras"
-            int step = (fallbackN++ + 3) % 4; DetectBanner(); bool banner = TopY > PY0;
-            // Paso extra: video en negro (no arranco o termino sin mostrar controles). Tocar una zona
-            // NEGRA del video, lejos de los botones "Ver Mas", hace aparecer la X.
-            if (step == 3) {
-              long sum = 0; int cnt = 0;
-              for (int yy = 460; yy <= 540; yy += 4) for (int xx2 = 500; xx2 <= 600; xx2 += 4) { sum += Lum(xx2, yy); cnt++; }
-              // Firma de la imagen de la zona del video: si no ha cambiado desde el intento anterior, esta congelado
-              long sig = 0; for (int yy = 450; yy <= 750; yy += 10) for (int xx2 = 80; xx2 <= 600; xx2 += 20) sig = sig * 31 + Lum(xx2, yy) / 8;
-              bool frozenVid = sig == lastVidSig; lastVidSig = sig;
-              if (sum / Math.Max(1, cnt) < 25 || frozenVid) { Log(frozenVid ? "Anuncio con video congelado -> tocar el video para que salga la X" : "Anuncio con video en negro -> tocar el video para que salga la X"); Click(560, 500); }
-              lastAdClick = DateTime.Now; Thread.Sleep(2500);
-              Thread.Sleep(15); continue;
-            }
-            if (step == 0) { if (!banner) { Log("Anuncio sin X -> saltar (▶| arriba izquierda)"); Click(104, 85); } }
-            else if (step == 1) { if (!banner) { Log("Anuncio sin X -> saltar (▶| arriba derecha)"); Click(590, 76); } }
-            else { Log("Anuncio sin X -> atrás (Esc)"); Key(0x01, true); Thread.Sleep(80); Key(0x01, false); }
-            lastAdClick = DateTime.Now; Thread.Sleep(2500);
+          // Sin X ni boton de saltar: solo "atras" (Esc), que nunca abre nada. Si nada funciona, el reinicio
+          // del juego a los 10 min lo resuelve. (Quitados los toques a ciegas en esquinas y en el video:
+          // caian sobre botones INSTALL y abrian el navegador.)
+          else if (unk > 30 && unk < 600 && (DateTime.Now - lastAdClick).TotalSeconds > 20 && (DateTime.Now - lastPanelT).TotalSeconds > 60 && (DateTime.Now - skipT).TotalSeconds > 20) {
+            Log("Anuncio sin X -> atrás (Esc)"); Key(0x01, true); Thread.Sleep(80); Key(0x01, false);
+            lastAdClick = DateTime.Now; Thread.Sleep(1500);
           }
         }
         Thread.Sleep(15); continue;
