@@ -1,0 +1,28 @@
+# Cambios
+
+## [2.1.0] - 2026-12-01
+
+### Nuevo
+- **Interfaz con el estilo de Moonly Stream**: riel de cristal rosa, píldora activa con halo, superficies planas `#111111` con línea fina `#262626`, tinta blanca y barra de título integrada.
+- **Modo de juego Ranked o Play** en Ajustes: el Automático juega misiones Ranked (todas las fases que pueda) o partidas normales de ¡PLAY! (nivel más alto desbloqueado).
+- **Estrategia**: *Por sí mismo*, *Automático* (usa el patrón grabado solo si las misiones se repiten) o *Patrón* (siempre).
+- **Grabador de partidas**: cada misión se guarda en `partidas/` con la posición de la nave, enemigos y balas.
+- **Aprendizaje del patrón**: el bot compara las misiones grabadas y decide solo si Ranked repite las oleadas. Con las misiones medidas el parecido es del 45 %, así que Ranked no repite el patrón y el bot juega por sí mismo.
+- **Capturas al recibir daño**: sustituyen a la foto cada 4 s; se guardan solo cuando tocan la nave.
+- **Contador de impactos** en el panel (en Ranked cada golpe resta 10 puntos).
+
+### Mejorado
+- Esquiva: choque rectangular con el tamaño real de cada enemigo (dos naves apiladas ya no bloquean media pantalla), y cuando todo choca elige la opción con más holgura.
+- Cazas aparcados abajo: zona prohibida encima de ellos (salen disparados hacia arriba).
+- No se arrincona contra las paredes ni se pega al fondo con enemigos cerca.
+- Velocidad real de las balas desde la segunda captura (las bolas rápidas se medían tarde).
+- Escudo: la nave con burbuja ya no se pierde ni provoca falsos impactos.
+
+### Corregido
+- Nunca pulsa sobre el banner de publicidad de arriba ni sobre RANKEDS cuando un anuncio lo tapa (abría páginas de anuncios).
+- Un vídeo claro de anuncio ya no se confunde con el mapa de niveles.
+- Botones que ignoraban toques cortos (RANKEDS, JUGAR FASE 2): toques largos y reintentos en otros puntos del botón.
+- Vídeos de anuncio en pausa, en negro o congelados.
+
+## [2.0.0] - 2026-11-30
+- Primera versión publicada: bot en segundo plano, panel de control, esquiva con planificador de trayectorias, cierre de anuncios y Ranked automático.
