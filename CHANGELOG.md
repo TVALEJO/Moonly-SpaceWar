@@ -1,5 +1,12 @@
 # Cambios
 
+## [2.1.4] - 2026-12-01
+
+### Corregido
+- La X de los anuncios con pastilla blanca **"Reward granted ✕"** arriba a la derecha no se pulsaba: la pastilla blanca parecía un banner y el clic se bloqueaba. El bot se quedaba pulsando Esc sin salir.
+- Banners grises (como el de Bre-B) y la barra "Ad 1 of 2": el detector tomaba una letra del texto por una X y podía abrir la página del anunciante. Ahora cualquier banner (claro, gris o de color) en la mitad izquierda de la franja de arriba bloquea todos los clics ahí.
+- El vigilante del navegador mira las ventanas y pestañas abiertas (su título), no el número de procesos: Firefox y Chrome crean procesos solos y daban falsas alarmas.
+
 ## [2.1.3] - 2026-12-01
 
 ### Corregido
