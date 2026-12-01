@@ -923,8 +923,8 @@ public static class SpaceBot {
           if ((DateTime.Now - lastPlayClick).TotalSeconds < 12) playTries++; else playTries = 0;
           if (playTries >= 3) { Status = "Menú: RANKEDS aún no responde (el anuncio no ha cargado), espero"; Thread.Sleep(15000); playTries = 0; }
           else {
-            // parte de arriba del boton, variando el punto en cada intento
-            int[][] pts = { new[] { 345, 262 }, new[] { 300, 262 }, new[] { 390, 258 }, new[] { 345, 250 } };
+            // en la mitad del boton, sobre las letras, variando un poco el punto en cada intento
+            int[][] pts = { new[] { 343, 280 }, new[] { 330, 278 }, new[] { 358, 282 }, new[] { 343, 274 } };   // sobre las letras "RANKEDS" (ahi responde)
             var pt = pts[rankedPt++ % pts.Length];
             Log("Menú -> RANKEDS"); Click(pt[0], pt[1], 300); lastPlayClick = DateTime.Now; rankedPressT = DateTime.Now; Thread.Sleep(2500);
           }

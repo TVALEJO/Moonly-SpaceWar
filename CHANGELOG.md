@@ -1,5 +1,10 @@
 # Cambios
 
+## [2.2.1] - 2026-12-01
+
+### Corregido
+- RANKEDS se pulsa en la mitad del botón, sobre las letras, que es donde responde.
+
 ## [2.2.0] - 2026-12-01
 
 ### Nuevo
