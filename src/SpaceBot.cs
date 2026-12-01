@@ -87,6 +87,16 @@ public static class SpaceBot {
     }
     return lit * 4 > n;
   }
+  // El juego se ve justo debajo de la franja superior (fondo espacial morado/azul, no un video negro)
+  static bool GameBelow() {
+    if (px == null) return true;
+    int sp = 0, n = 0;
+    for (int x = PX0; x < PX1; x += 6) for (int y = 135; y <= 175; y += 20) {
+      n++; int r, g, b; Rgb(x, y, out r, out g, out b);
+      if (b >= g + 12 && b >= r + 8) sp++;   // morado muy oscuro (7,2,24) tambien cuenta; el negro no
+    }
+    return sp * 5 > n * 2;
+  }
   static void Click(int wx, int wy, int holdMs) { Click(wx, wy, holdMs, false); }
   static void Click(int wx, int wy, int holdMs, bool force) {
     if (!force && wy < 120 && TopBannerZone()) { Log(string.Format("Clic en ({0},{1}) bloqueado: ahí arriba hay un banner de anuncio", wx, wy)); return; }
@@ -320,6 +330,76 @@ public static class SpaceBot {
     for (int x = 90; x <= 220; x += 4) { int l = Lum(x, 72); if (l > 25 && l < 140) mid++; }
     return bright >= 10 && bright <= 120 && mid >= 18;
   }
+  // Circulo pequeno de "saltar" (▶| blanco sobre disco gris translucido) arriba a la izquierda, como en el
+  // anuncio jugable de War Robots: tras pulsarlo sale la X. Devuelve el centro del icono.
+  static bool SkipCircle(out int ox, out int oy) {
+    ox = oy = 0;
+    for (int cy = 58; cy <= 136; cy += 2) for (int cx = 78; cx <= 176; cx += 2) {
+      if (Lum(cx, cy) < 215) continue;
+      // icono blanco compacto (cabe en 18x18)
+      int w = 0; long sx = 0, sy = 0;
+      for (int y = cy - 9; y <= cy + 9; y++) for (int x = cx - 9; x <= cx + 9; x++)
+        if (WhiteN(x, y)) { w++; sx += x; sy += y; }
+      if (w < 18 || w > 130) continue;
+      int mx = (int)(sx / w), my = (int)(sy / w);
+      if (!PlayBarShape(mx, my)) continue;
+      // anillo alrededor: sin blanco, gris neutro y uniforme (el disco)
+      int ringW = 0, ringOk = 0, nr = 0, lmin = 999, lmax = 0;
+      for (int a = 0; a < 24; a++) {
+        double t = a * Math.PI / 12;
+        foreach (int rad in new[] { 13, 16 }) {
+          int x = mx + (int)Math.Round(rad * Math.Cos(t)), y = my + (int)Math.Round(rad * Math.Sin(t));
+          if (x < 0 || y < 0 || x >= W || y >= H) continue;
+          nr++; int r, g, b; Rgb(x, y, out r, out g, out b);
+          int hi = Math.Max(r, Math.Max(g, b)), lo = Math.Min(r, Math.Min(g, b)), l = (r + g + b) / 3;
+          if (l > 200) ringW++;
+          if (hi - lo < 45 && l > 30 && l < 180) { ringOk++; lmin = Math.Min(lmin, l); lmax = Math.Max(lmax, l); }
+        }
+      }
+      if (nr < 40 || ringW > 1 || ringOk * 10 < nr * 9 || lmax - lmin > 60) continue;
+      // fuera del disco (radio 30) el fondo es distinto: no es una barra gris continua
+      int same = 0, no = 0;
+      for (int a = 0; a < 12; a++) {
+        double t = a * Math.PI / 6;
+        int x = mx + (int)Math.Round(30 * Math.Cos(t)), y = my + (int)Math.Round(30 * Math.Sin(t));
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        no++; int l = Lum(x, y); if (l >= lmin - 8 && l <= lmax + 8) same++;
+      }
+      if (no > 0 && same * 4 > no * 3) continue;
+      ox = mx; oy = my; return true;
+    }
+    return false;
+  }
+  // Forma "▶|": por columnas, un triangulo (alto a la izquierda que se estrecha), un hueco y una barra alta.
+  // Las letras ("Ad 1 of 2") no tienen ese dibujo.
+  static bool PlayBarShape(int mx, int my) {
+    int[] c = new int[25];
+    for (int i = 0; i < 25; i++) for (int y = my - 11; y <= my + 11; y++) if (WhiteN(mx - 12 + i, y)) c[i]++;
+    // nada blanco en los bordes de la caja (icono aislado)
+    if (c[0] > 0 || c[24] > 0) return false;
+    for (int x = mx - 12; x <= mx + 12; x++) if (WhiteN(x, my - 12) || WhiteN(x, my + 12)) return false;
+    // tramos de columnas con blanco
+    var segs = new System.Collections.Generic.List<int[]>();
+    for (int i = 0; i < 25; i++) {
+      if (c[i] == 0) continue;
+      if (segs.Count > 0 && segs[segs.Count - 1][1] == i - 1) segs[segs.Count - 1][1] = i;
+      else segs.Add(new[] { i, i });
+    }
+    if (segs.Count != 2) return false;
+    int t0 = segs[0][0], t1 = segs[0][1], b0 = segs[1][0], b1 = segs[1][1];
+    int tw = t1 - t0 + 1, bw = b1 - b0 + 1, gap = b0 - t1 - 1;
+    if (tw < 4 || tw > 13 || bw < 1 || bw > 5 || gap < 1 || gap > 5) return false;
+    int baseH = Math.Max(c[t0], c[t0 + 1]);
+    if (baseH < 6) return false;
+    if (c[t1] * 2 > baseH) return false;                                   // punta estrecha
+    for (int i = b0; i <= b1; i++) if (c[i] * 10 < baseH * 6) return false;   // barra alta
+    return true;
+  }
+  static bool WhiteN(int x, int y) {
+    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    int r, g, b; Rgb(x, y, out r, out g, out b);
+    return r > 205 && g > 205 && b > 205 && Math.Abs(r - b) < 30;
+  }
   // ---- Seguridad en anuncios: nunca abrir el navegador ----
   // Un clic en un anuncio puede abrir la web del anunciante. Antes de cada clic en un anuncio se cuenta cuantos
   // procesos de navegador hay; si tras el clic aparecen mas (o el navegador pasa al frente), ese sitio queda
@@ -342,7 +422,7 @@ public static class SpaceBot {
       uint pid; GetWindowThreadProcessId(h, out pid);
       if (!pids.Contains((int)pid)) return true;
       var t = new System.Text.StringBuilder(300); GetWindowText(h, t, 300);
-      if (t.Length > 0) sb.Append(h.ToInt64()).Append(':').Append(t.ToString()).Append('|');
+      if (t.Length > 0) sb.Append(h.ToInt64()).Append(":").Append(System.Text.RegularExpressions.Regex.Replace(t.ToString(), @"^\(\d+\)\s*", "")).Append("|");   // sin el contador "(14) " de avisos
       return true;
     }, IntPtr.Zero);
     return sb.ToString();
@@ -357,7 +437,7 @@ public static class SpaceBot {
     return false;
   }
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-  static System.Collections.Generic.List<int[]> forbidden = new System.Collections.Generic.List<int[]>();
+  static System.Collections.Generic.List<long[]> forbidden = new System.Collections.Generic.List<long[]>();   // x, y, hasta (ticks)
   static System.Collections.Generic.List<DateTime> adClickTimes = new System.Collections.Generic.List<DateTime>();
   static DateTime adClicksBlockedUntil = DateTime.MinValue;
   public static int BrowserOpens;
@@ -377,22 +457,24 @@ public static class SpaceBot {
   static bool AdClick(int x, int y, int hold, string what) {
     if (BrowserOpens >= 3) return false;   // ya abrio el navegador 3 veces: no se tocan mas anuncios en esta sesion
     if (DateTime.Now < adClicksBlockedUntil) return false;
-    foreach (var f in forbidden) if (Math.Abs(f[0] - x) < 30 && Math.Abs(f[1] - y) < 30) return false;
+    foreach (var f in forbidden) if (f[2] > DateTime.Now.Ticks && Math.Abs(f[0] - x) < 30 && Math.Abs(f[1] - y) < 30) return false;
     adClickTimes.RemoveAll(t => (DateTime.Now - t).TotalSeconds > 180);
     if (adClickTimes.Count >= 5) { Log("Demasiados clics en anuncios seguidos: paro de tocar 3 min."); adClicksBlockedUntil = DateTime.Now.AddMinutes(3); return false; }
-    if (!NeutralAround(x, y, 22)) { Log(string.Format("({0},{1}) parece un botón del anuncio (con color): no lo toco", x, y)); forbidden.Add(new[] { x, y }); return false; }
+    if (!NeutralAround(x, y, 22)) { Log(string.Format("({0},{1}) parece un botón del anuncio (con color): no lo toco", x, y)); forbidden.Add(new long[] { x, y, DateTime.Now.AddMinutes(10).Ticks }); return false; }
     string before = BrowserState(); bool fgBefore = ForegroundIsBrowser();
     Log(string.Format("{0} en ({1},{2})", what, x, y));
     // force: la X o el boton ya se han reconocido; la franja de arriba no se bloquea aqui (la pastilla
     // blanca "Reward granted" hacia creer que habia un banner y la X nunca se pulsaba)
     // Solo en la esquina superior derecha y si la mitad izquierda de la franja NO es clara (un banner
     // de anuncio ocupa todo el ancho; la pastilla "Reward granted" solo la derecha)
+    // Franja de arriba: solo se bloquea si es un BANNER, es decir, una tira de anuncio con el juego visible
+    // justo debajo. En un anuncio de pantalla completa (barra gris "Ad 1 of 2", video) la X si se pulsa.
     bool force = true;
-    if (y < 120 && (LeftBanner() || (x <= 500 && TopBannerZone()))) { Log(string.Format("({0},{1}) está en el banner de arriba: no lo toco", x, y)); forbidden.Add(new[] { x, y }); return false; }
+    if (y < 120 && GameBelow() && (LeftBanner() || TopBannerZone())) { Log(string.Format("({0},{1}) está en el banner de arriba: no lo toco", x, y)); return false; }
     Click(x, y, hold, force); adClickTimes.Add(DateTime.Now);
     Thread.Sleep(1800);
     if (BrowserState() != before || (!fgBefore && ForegroundIsBrowser())) {
-      BrowserOpens++; forbidden.Add(new[] { x, y });
+      BrowserOpens++; forbidden.Add(new long[] { x, y, DateTime.MaxValue.Ticks });
       adClicksBlockedUntil = DateTime.Now.AddMinutes(10);
       Log(string.Format("¡Ese clic abrió el navegador! ({0},{1}) queda prohibido y no toco anuncios en 10 min.", x, y));
     }
@@ -842,7 +924,7 @@ public static class SpaceBot {
         ReleaseAll(); Status = adSuspect ? "Anuncio (algo azul parece la nave)" : "Buscando la nave / anuncio";
         if (auto) {
           int ax = 0, ay = 0;
-          if ((DateTime.Now - lastKnown).TotalSeconds > 8 && (DateTime.Now - lastUnknownSave).TotalSeconds > 15
+          if ((DateTime.Now - lastKnown).TotalSeconds > 8 && (DateTime.Now - lastUnknownSave).TotalSeconds > 15 && unknownN < 100
               && debugDir != null && debugDir.Length > 0) {
             unknownN++; lastUnknownSave = DateTime.Now;
             bmp.Save(System.IO.Path.Combine(debugDir, "unknown" + unknownN + ".png"), ImageFormat.Png);
@@ -858,15 +940,15 @@ public static class SpaceBot {
           }
           bool xFound = unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > 3 && FindAdClose(out ax, out ay);
           // Una "X" que ya pulsamos y sigue ahi no es una X (logo, dibujo, boton del anuncio): no se vuelve a tocar
-          if (xFound) foreach (var bnx in xBans) if (Math.Abs(ax - bnx[0]) < 14 && Math.Abs(ay - bnx[1]) < 14) { xFound = false; break; }
+          if (xFound) foreach (var bnx in xBans) if (bnx[2] > DateTime.Now.Ticks && Math.Abs(ax - bnx[0]) < 14 && Math.Abs(ay - bnx[1]) < 14) { xFound = false; break; }
           if (xFound) {
             if (Math.Abs(ax - adSeenX) < 8 && Math.Abs(ay - adSeenY) < 8) {
               if (Math.Abs(ax - xLastX) < 14 && Math.Abs(ay - xLastY) < 14 && (DateTime.Now - xLastT).TotalSeconds < 8) {
-                xBans.Add(new long[] { ax, ay, DateTime.MaxValue.Ticks });   // prohibida toda la sesion
-                Log(string.Format("({0},{1}) no cierra nada: no es una X, no la vuelvo a tocar", ax, ay));
+                xBans.Add(new long[] { ax, ay, DateTime.Now.AddMinutes(5).Ticks });   // prohibida 5 min
+                Log(string.Format("({0},{1}) no cierra nada: no es una X, no la toco en 5 min", ax, ay));
               } else if (AdClick(ax, ay, 70, "Anuncio -> X")) {
                 lastAdClick = DateTime.Now; xLastX = ax; xLastY = ay; xLastT = DateTime.Now;
-              } else xBans.Add(new long[] { ax, ay, DateTime.MaxValue.Ticks });
+              } else xBans.Add(new long[] { ax, ay, DateTime.Now.AddMinutes(1).Ticks });   // clic no permitido ahora: reintentar en 1 min
               adSeenX = adSeenY = -100;
             } else { adSeenX = ax; adSeenY = ay; Thread.Sleep(250); }
           }
@@ -877,8 +959,10 @@ public static class SpaceBot {
             else skipT = DateTime.Now;
           }
           // Pastilla "▶|" (saltar al final) arriba a la izquierda, SOLO si se ve de verdad
-          else if (unk > 20 && (DateTime.Now - lastAdClick).TotalSeconds > 15 && (DateTime.Now - skipT).TotalSeconds > 20 && SkipPill()) {
-            if (AdClick(104, 85, 70, "Anuncio jugable -> saltar al final (▶|)")) lastAdClick = DateTime.Now;
+          // o circulo pequeno ▶| (War Robots): despues de pulsarlo sale la X
+          else if (unk > 6 && (DateTime.Now - lastAdClick).TotalSeconds > 8 && (DateTime.Now - skipT).TotalSeconds > 12
+                   && (SkipCircle(out ax, out ay) || (unk > 20 && SkipPill() && (ax = 104) > 0 && (ay = 85) > 0))) {
+            if (AdClick(ax, ay, 90, "Anuncio jugable -> saltar (▶|)")) lastAdClick = DateTime.Now;
             skipT = DateTime.Now;
           }
           // Video de anuncio EN PAUSA (triangulo de play): darle a play para que termine y salga la X
@@ -1309,10 +1393,15 @@ public static class SpaceBot {
       }
       // Capturas solo cuando nos dan (antes era una foto cada 4 s, inutil en Ranked donde no se muere)
       if (hitSaveAt > 0 && frames >= hitSaveAt && debugDir != null && debugDir.Length > 0) {
-        hitSaveAt = 0; snapN++;
-        for (int i = 0; i < ring.Length; i++) {
-          Bitmap f = ring[(ringPos + i) % ring.Length];
-          if (f != null) f.Save(System.IO.Path.Combine(debugDir, "impacto" + snapN.ToString("000") + "_" + i.ToString("00") + ".png"), ImageFormat.Png);
+        hitSaveAt = 0;
+        // Solo los 6 ultimos fotogramas del anillo (el golpe y lo de justo antes) y como mucho 50 impactos
+        // por sesion: antes eran 30 fotos por impacto y una sesion larga llenaba 4 GB
+        if (snapN < 50) {
+          snapN++;
+          for (int i = ring.Length - 6; i < ring.Length; i++) {
+            Bitmap f = ring[(ringPos + i) % ring.Length];
+            if (f != null) f.Save(System.IO.Path.Combine(debugDir, "impacto" + snapN.ToString("000") + "_" + i.ToString("00") + ".png"), ImageFormat.Png);
+          }
         }
       }
       playedFrames++;
