@@ -159,7 +159,7 @@ public static class SpaceBot {
     } catch (Exception ex) { Log("No se pudo analizar el patrón: " + ex.Message); }
   }
   static double prevTX = -9999, prevTY = -9999;
-  static long lastVidSig = 0, rewSig = 0; static DateTime rewSince = DateTime.Now;
+  static long lastVidSig = 0, rewSig = 0; static DateTime rewSince = DateTime.Now, skipT = DateTime.MinValue;
   static System.Diagnostics.Stopwatch clk = System.Diagnostics.Stopwatch.StartNew();
   static System.Collections.Generic.List<string> traces = new System.Collections.Generic.List<string>();
   static System.Text.StringBuilder trSb = new System.Text.StringBuilder(); static double trPos0, trLast; static int trK;
@@ -305,6 +305,41 @@ public static class SpaceBot {
     for (int y = 78; y <= 92; y++) for (int x = 96; x <= 112; x++) if (Lum(x, y) > 200) bright++;
     for (int x = 90; x <= 220; x += 4) { int l = Lum(x, 72); if (l > 25 && l < 140) mid++; }
     return bright >= 10 && bright <= 120 && mid >= 18;
+  }
+  // Boton de saltar anuncio: pestana gris (~190,190,190) con dos triangulos blancos "▶▶" dentro.
+  // Se busca en toda la pantalla: zona gris uniforme de 50-160 px con un icono blanco en el centro.
+  static bool SkipTab(out int ox, out int oy) {
+    const int st = 4; int cw = W / st + 1, ch = H / st + 1;
+    var grey = new bool[cw, ch]; var seen = new bool[cw, ch];
+    for (int y = 40; y < H - 4; y += st) for (int x = PX0; x < W - 4; x += st) {
+      int r, g, b; Rgb(x, y, out r, out g, out b);
+      grey[x / st, y / st] = r > 172 && r < 208 && Math.Abs(r - g) < 8 && Math.Abs(g - b) < 9;
+    }
+    var stack = new System.Collections.Generic.Stack<int>();
+    for (int gx = 0; gx < cw; gx++) for (int gy = 0; gy < ch; gy++) {
+      if (!grey[gx, gy] || seen[gx, gy]) continue;
+      int minX = gx, maxX = gx, minY = gy, maxY = gy, n = 0;
+      stack.Push(gx * 10000 + gy); seen[gx, gy] = true;
+      while (stack.Count > 0) {
+        int v = stack.Pop(), cx = v / 10000, cy = v % 10000; n++;
+        if (cx < minX) minX = cx; if (cx > maxX) maxX = cx; if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+        for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) {
+          int nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= cw || ny >= ch || seen[nx, ny] || !grey[nx, ny]) continue;
+          seen[nx, ny] = true; stack.Push(nx * 10000 + ny);
+        }
+      }
+      int bw = (maxX - minX + 1) * st, bh = (maxY - minY + 1) * st;
+      if (bw < 50 || bw > 170 || bh < 50 || bh > 170) continue;
+      if (n * st * st < bw * bh * 0.55) continue;   // tiene que ser una zona gris casi solida
+      // icono blanco dentro, en el centro
+      int x0 = minX * st, y0 = minY * st, white = 0, tot = 0;
+      for (int y = y0 + bh / 4; y < y0 + bh * 3 / 4; y += 2) for (int x = x0 + bw / 4; x < x0 + bw * 3 / 4; x += 2) {
+        tot++; if (Lum(x, y) > 238) white++;
+      }
+      if (tot > 0 && white > tot * 0.08 && white < tot * 0.55) { ox = x0 + bw / 2; oy = y0 + bh / 2; return true; }
+    }
+    ox = oy = 0; return false;
   }
   // Anuncio obligatorio "Ad 1 of 2" (el que da la fase 2): franja gris oscura arriba con la barra de progreso
   // amarilla/gris en y=44. Ahi NO se intenta saltar (Esc o tocar el video lo pausan y se queda atascado).
@@ -707,6 +742,12 @@ public static class SpaceBot {
           // Sin X: los anuncios (sobre todo los jugables) tienen una pastilla "▶| Abrir tienda" que
           // salta al final, donde aparece la X. Puede estar arriba a la izquierda o a la derecha.
           // Ronda de intentos cada 12 s: izquierda, derecha, "atras".
+          // Boton gris de saltar "▶▶": pulsarlo (despues sale la X). Durante 20 s no se toca nada mas del
+          // anuncio (ni el video ni Esc) para no pausarlo ni congelarlo; si se pausa, solo play.
+          else if (unk > 2 && (DateTime.Now - lastAdClick).TotalSeconds > 2 && (DateTime.Now - skipT).TotalSeconds > 4 && SkipTab(out ax, out ay)) {
+            Log(string.Format("Anuncio -> botón saltar (▶▶) en ({0},{1})", ax, ay));
+            Click(ax, ay, 120); lastAdClick = DateTime.Now; skipT = DateTime.Now; Thread.Sleep(1500);
+          }
           // Video de anuncio EN PAUSA (triangulo de play): darle a play para que termine y salga la X
           else if (unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > (RewardedAd() ? 4 : 8) && ((DateTime.Now - lastPanelT).TotalSeconds > 60 || RewardedAd())
                    && (PlayButton(out ax, out ay) || (PausedVideo() && (ax = 68) > 0 && (ay = 756) > 0))) {   // grande o pequeno (video vertical)
@@ -721,12 +762,12 @@ public static class SpaceBot {
             Status = "Anuncio obligatorio: espero a que termine";
             long sig2 = 0; for (int yy = 150; yy <= 750; yy += 15) for (int xx3 = 160; xx3 <= 530; xx3 += 20) sig2 = sig2 * 31 + Lum(xx3, yy) / 8;
             if (sig2 != rewSig) { rewSig = sig2; rewSince = DateTime.Now; }
-            else if ((DateTime.Now - rewSince).TotalSeconds > 10 && (DateTime.Now - lastAdClick).TotalSeconds > 10) {
+            else if ((DateTime.Now - rewSince).TotalSeconds > 10 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - skipT).TotalSeconds > 20) {
               Log("Anuncio obligatorio congelado -> toque arriba del video para que salga play");
               Click(250, 230); lastAdClick = DateTime.Now; rewSince = DateTime.Now; Thread.Sleep(1500);
             }
           }
-          else if (unk > 15 && unk < 300 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - lastPanelT).TotalSeconds > 60) {
+          else if (unk > 15 && unk < 300 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - lastPanelT).TotalSeconds > 60 && (DateTime.Now - skipT).TotalSeconds > 20) {
             // Orden: primero tocar el video (si esta negro/congelado: es lo que mas veces lo desbloquea),
             // luego saltar izquierda, saltar derecha y "atras"
             int step = (fallbackN++ + 3) % 4; DetectBanner(); bool banner = TopY > PY0;
