@@ -20,7 +20,7 @@ static class Theme {
     Card2 = Color.FromArgb(28, 28, 30), Border = Color.FromArgb(38, 38, 38), Text = Color.FromArgb(250, 250, 250),
     Sub = Color.FromArgb(161, 161, 170), Accent = Color.FromArgb(232, 70, 127), Purple = Color.FromArgb(145, 71, 255),
     Green = Color.FromArgb(83, 252, 24), Red = Color.FromArgb(242, 86, 86), Yellow = Color.FromArgb(245, 196, 66);
-  public const string AppVersion = "2.1.5";
+  public const string AppVersion = "2.2.0";
 
   // ---------- "Liquid glass": fondo negro con luces de color difuminadas detras del cristal ----------
   public static Form Root; static Bitmap scene;
@@ -406,9 +406,10 @@ class MainForm : Form {
   Sidebar side; Card content; Seg mode; NavItem navPanel, navLog, navSet, navHelp; List<NavItem> navs = new List<NavItem>();
   Panel pgPanel, pgLog, pgSet, pgHelp; Lbl hTitle, hSub; Bar hBar; Toggle power;
   StatCard stState, stFps, stGames, stTime; PreviewBox preview; Pill pause; TextBox log;
-  Toggle tOne, tShots, tPrev, tTop, tRec; Seg sGame, sStrat; Slider sAggr, sMargin, sLimit; Lbl vAggr, vMargin, vLimit;
+  Toggle tOne, tShots, tPrev, tTop, tRec, tUpd; Seg sGame, sStrat; Slider sAggr, sMargin, sLimit; Lbl vAggr, vMargin, vLimit;
   System.Windows.Forms.Timer ui; ConcurrentQueue<string> logQ = new ConcurrentQueue<string>(); int logLines;
   bool autoStart;   // --iniciar: el panel arranca con el bot encendido
+  bool justUpdated; System.Windows.Forms.Timer updTimer; bool updBusy;   // actualizacion automatica desde GitHub
   Thread botThread; DateTime botStart; string shotsDir = ""; bool gameFound; DateTime lastGameCheck = DateTime.MinValue;
   string baseDir = AppDomain.CurrentDomain.BaseDirectory;
   string iniPath;
@@ -440,6 +441,45 @@ class MainForm : Form {
     ui = new System.Windows.Forms.Timer(); ui.Interval = 150; ui.Tick += (o, e) => Tick(); ui.Start();
     if (autoStart) Shown += (o, e) => { power.Set(true); StartBot(); };
     AddLog("Panel listo. Abre el juego y pulsa el interruptor de arriba a la derecha para empezar.");
+    if (justUpdated) AddLog("Actualizado a la versión " + Theme.AppVersion + " desde GitHub.");
+    // Actualizacion automatica: a los 5 s de abrir y luego cada 30 min
+    new Thread(() => Updater.CleanOld()) { IsBackground = true }.Start();
+    updTimer = new System.Windows.Forms.Timer(); updTimer.Interval = 5000;
+    updTimer.Tick += (o, e) => { updTimer.Interval = 30 * 60 * 1000; CheckUpdate(); };
+    updTimer.Start();
+  }
+
+  // ---------- Actualizacion automatica ----------
+  void CheckUpdate() {
+    if (updBusy || !tUpd.On) return;
+    updBusy = true;
+    new Thread(() => {
+      try {
+        var info = Updater.Latest();
+        if (info == null || Updater.Compare(info.Version, Theme.AppVersion) <= 0) { updBusy = false; return; }
+        logQ.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  Nueva versión " + info.Version + " en GitHub: descargando…");
+        string f = Updater.Download(info);
+        BeginInvoke((Action)(() => ApplyUpdate(f, info.Version)));
+      } catch (Exception ex) {
+        logQ.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  No pude buscar actualizaciones (" + ex.Message + "). Lo intento más tarde.");
+        updBusy = false;
+      }
+    }) { IsBackground = true }.Start();
+  }
+  void ApplyUpdate(string newExe, string version) {
+    bool wasRunning = SpaceBot.Running;
+    AddLog("Instalando la versión " + version + "…" + (wasRunning ? " El bot sigue jugando al reiniciar." : ""));
+    StopBot();
+    for (int i = 0; i < 40 && SpaceBot.Running; i++) Thread.Sleep(100);   // suelta teclas antes de cerrar
+    SaveSettings();
+    try {
+      Updater.Apply(newExe, wasRunning ? "--iniciar --actualizado" : "--actualizado");
+      updTimer.Stop(); Application.Exit();
+    } catch (Exception ex) {
+      AddLog("No pude instalar la actualización (" + ex.Message + "). Sigo con la versión " + Theme.AppVersion + ".");
+      updBusy = false;
+      if (wasRunning) { power.Set(true); StartBot(); }
+    }
   }
 
   protected override void OnHandleCreated(EventArgs e) {
@@ -558,7 +598,7 @@ class MainForm : Form {
     navPanel.Click += (o, e) => Show(pgPanel, navPanel); navLog.Click += (o, e) => Show(pgLog, navLog);
     navSet.Click += (o, e) => Show(pgSet, navSet); navHelp.Click += (o, e) => Show(pgHelp, navHelp);
     Show(pgPanel, navPanel);
-    foreach (var a in Environment.GetCommandLineArgs()) { if (a == "--ajustes") Show(pgSet, navSet); if (a == "--ayuda") Show(pgHelp, navHelp); if (a == "--iniciar") autoStart = true; }
+    foreach (var a in Environment.GetCommandLineArgs()) { if (a == "--ajustes") Show(pgSet, navSet); if (a == "--ayuda") Show(pgHelp, navHelp); if (a == "--iniciar") autoStart = true; if (a == "--actualizado") justUpdated = true; }
     ResumeLayout();
   }
 
@@ -667,10 +707,11 @@ class MainForm : Form {
     tRec = ToggleRow(p, 398, "Grabar partidas", "Guarda la posición de enemigos y balas en \"partidas\". Sirve para aprender el patrón de Ranked.");
     tPrev = ToggleRow(p, 480, "Vista en vivo", "Muestra en el panel lo que ve el bot. Desactívala si notas que va lento.");
     tTop = ToggleRow(p, 562, "Panel siempre encima", "Mantiene esta ventana por encima de las demás, incluido el juego.");
-    sAggr = SliderRow(p, 644, "Agresividad", "Cuánto persigue a los enemigos. Más alto = más puntos, pero se arriesga más.", 0, 1.5, 0.1, out vAggr);
-    sMargin = SliderRow(p, 748, "Margen de seguridad", "Distancia que deja a balas y enemigos al esquivar. Más alto = más prudente.", 18, 48, 2, out vMargin);
-    sLimit = SliderRow(p, 852, "Límite de tiempo", "El bot se para solo al pasar este tiempo. 0 = sin límite.", 0, 120, 5, out vLimit);
-    Add(p, new Lbl("", 1, false, Theme.Sub), 22, 958, 10, 10);   // margen inferior al hacer scroll
+    tUpd = ToggleRow(p, 644, "Actualizar automáticamente", "Al abrir y cada 30 min busca una versión nueva en GitHub y la instala sola.");
+    sAggr = SliderRow(p, 726, "Agresividad", "Cuánto persigue a los enemigos. Más alto = más puntos, pero se arriesga más.", 0, 1.5, 0.1, out vAggr);
+    sMargin = SliderRow(p, 830, "Margen de seguridad", "Distancia que deja a balas y enemigos al esquivar. Más alto = más prudente.", 18, 48, 2, out vMargin);
+    sLimit = SliderRow(p, 934, "Límite de tiempo", "El bot se para solo al pasar este tiempo. 0 = sin límite.", 0, 120, 5, out vLimit);
+    Add(p, new Lbl("", 1, false, Theme.Sub), 22, 1040, 10, 10);   // margen inferior al hacer scroll
   }
 
   void BuildHelp() {
@@ -732,7 +773,7 @@ class MainForm : Form {
     if (!tPrev.On) { preview.Img = null; preview.Invalidate(); }
   }
   void Defaults() {
-    mode.Set(0); sGame.Set(0); sStrat.Set(1); tOne.Set(false); tShots.Set(false); tRec.Set(true); tPrev.Set(true); tTop.Set(false);
+    mode.Set(0); sGame.Set(0); sStrat.Set(1); tOne.Set(false); tShots.Set(false); tRec.Set(true); tPrev.Set(true); tTop.Set(false); tUpd.Set(true);
     sAggr.Value = 0.6; sMargin.Value = 28; sLimit.Value = 0;
     foreach (var s in new[] { sAggr, sMargin, sLimit }) s.Invalidate();
   }
@@ -752,6 +793,7 @@ class MainForm : Form {
           case "capturas": tShots.Set(v == "1"); break;
           case "vista": tPrev.Set(v == "1"); break;
           case "encima": tTop.Set(v == "1"); break;
+          case "actualizar": tUpd.Set(v == "1"); break;
           case "agresividad": sAggr.Value = Math.Max(0, Math.Min(1.5, d)); break;
           case "margen": sMargin.Value = Math.Max(18, Math.Min(48, d)); break;
           case "límite": sLimit.Value = Math.Max(0, Math.Min(120, d)); break;
@@ -765,7 +807,7 @@ class MainForm : Form {
     try {
       File.WriteAllLines(iniPath, new[] {
         "modo=" + mode.Index, "juego=" + sGame.Index, "estrategia=" + sStrat.Index, "grabar=" + (tRec.On ? 1 : 0), "parar=" + (tOne.On ? 1 : 0), "capturas=" + (tShots.On ? 1 : 0), "vista=" + (tPrev.On ? 1 : 0),
-        "encima=" + (tTop.On ? 1 : 0), "agresividad=" + sAggr.Value.ToString(ci), "margen=" + sMargin.Value.ToString(ci), "límite=" + sLimit.Value.ToString(ci) });
+        "encima=" + (tTop.On ? 1 : 0), "actualizar=" + (tUpd.On ? 1 : 0), "agresividad=" + sAggr.Value.ToString(ci), "margen=" + sMargin.Value.ToString(ci), "límite=" + sLimit.Value.ToString(ci) });
     } catch { }
   }
 

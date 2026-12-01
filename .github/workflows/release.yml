@@ -36,4 +36,7 @@ jobs:
           }
           if (-not $body) { $body = "Version $tag" }
           Set-Content release-notes.md $body -Encoding utf8
-          gh release create $tag MoonlySpaceWar.exe --title "Moonly SpaceWar $tag" --notes-file release-notes.md
+          # Huella SHA-256 para que el actualizador del panel compruebe la descarga
+          $hash = (Get-FileHash MoonlySpaceWar.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content MoonlySpaceWar.exe.sha256 "$hash  MoonlySpaceWar.exe" -Encoding ascii -NoNewline
+          gh release create $tag MoonlySpaceWar.exe MoonlySpaceWar.exe.sha256 --title "Moonly SpaceWar $tag" --notes-file release-notes.md
