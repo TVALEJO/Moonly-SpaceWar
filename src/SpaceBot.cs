@@ -721,7 +721,7 @@ public static class SpaceBot {
             Status = "Anuncio obligatorio: espero a que termine";
             long sig2 = 0; for (int yy = 150; yy <= 750; yy += 15) for (int xx3 = 160; xx3 <= 530; xx3 += 20) sig2 = sig2 * 31 + Lum(xx3, yy) / 8;
             if (sig2 != rewSig) { rewSig = sig2; rewSince = DateTime.Now; }
-            else if ((DateTime.Now - rewSince).TotalSeconds > 25 && (DateTime.Now - lastAdClick).TotalSeconds > 25) {
+            else if ((DateTime.Now - rewSince).TotalSeconds > 10 && (DateTime.Now - lastAdClick).TotalSeconds > 10) {
               Log("Anuncio obligatorio congelado -> toque arriba del video para que salga play");
               Click(250, 230); lastAdClick = DateTime.Now; rewSince = DateTime.Now; Thread.Sleep(1500);
             }

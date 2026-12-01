@@ -408,6 +408,7 @@ class MainForm : Form {
   StatCard stState, stFps, stGames, stTime; PreviewBox preview; Pill pause; TextBox log;
   Toggle tOne, tShots, tPrev, tTop, tRec; Seg sGame, sStrat; Slider sAggr, sMargin, sLimit; Lbl vAggr, vMargin, vLimit;
   System.Windows.Forms.Timer ui; ConcurrentQueue<string> logQ = new ConcurrentQueue<string>(); int logLines;
+  bool autoStart;   // --iniciar: el panel arranca con el bot encendido
   Thread botThread; DateTime botStart; string shotsDir = ""; bool gameFound; DateTime lastGameCheck = DateTime.MinValue;
   string baseDir = AppDomain.CurrentDomain.BaseDirectory;
   string iniPath;
@@ -437,6 +438,7 @@ class MainForm : Form {
     LoadSettings();
     SpaceBot.Logger = s => logQ.Enqueue(s);
     ui = new System.Windows.Forms.Timer(); ui.Interval = 150; ui.Tick += (o, e) => Tick(); ui.Start();
+    if (autoStart) Shown += (o, e) => { power.Set(true); StartBot(); };
     AddLog("Panel listo. Abre el juego y pulsa el interruptor de arriba a la derecha para empezar.");
   }
 
@@ -556,7 +558,7 @@ class MainForm : Form {
     navPanel.Click += (o, e) => Show(pgPanel, navPanel); navLog.Click += (o, e) => Show(pgLog, navLog);
     navSet.Click += (o, e) => Show(pgSet, navSet); navHelp.Click += (o, e) => Show(pgHelp, navHelp);
     Show(pgPanel, navPanel);
-    foreach (var a in Environment.GetCommandLineArgs()) { if (a == "--ajustes") Show(pgSet, navSet); if (a == "--ayuda") Show(pgHelp, navHelp); }
+    foreach (var a in Environment.GetCommandLineArgs()) { if (a == "--ajustes") Show(pgSet, navSet); if (a == "--ayuda") Show(pgHelp, navHelp); if (a == "--iniciar") autoStart = true; }
     ResumeLayout();
   }
 
