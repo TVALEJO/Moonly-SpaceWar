@@ -626,9 +626,10 @@ class MainForm : Form {
   Seg SegRow(Panel p, int y, string title, string desc, string[] opts) {
     var c = Add(p, new Card(), 22, y, 836, 74); c.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
     Add(c, new Lbl(title, 11.5f, true, Theme.Text), 20, 12, 480, 26);
-    Add(c, new Lbl(desc, 10f, false, Theme.Sub), 20, 40, 500, 30).Wrap = true;
+    Add(c, new Lbl(desc, 10f, false, Theme.Sub), 20, 40, opts.Length > 2 ? 400 : 500, 30).Wrap = true;
     var s = new Seg(opts, null); s.OnRail = false;
-    s.Bounds = new Rectangle(c.Width - Theme.S(22) - Theme.S(290), Theme.S(15), Theme.S(290), Theme.S(44));
+    int sw = opts.Length > 2 ? 380 : 290;
+    s.Bounds = new Rectangle(c.Width - Theme.S(22) - Theme.S(sw), Theme.S(15), Theme.S(sw), Theme.S(44));
     s.Anchor = AnchorStyles.Top | AnchorStyles.Right; c.Controls.Add(s);
     s.Changed += (o, e) => { ApplySettings(); SaveSettings(); };
     return s;
@@ -658,7 +659,7 @@ class MainForm : Form {
     var reset = Add(p, new Pill("Valores por defecto", "", false), 660, 16, 198, 40);
     reset.Anchor = AnchorStyles.Top | AnchorStyles.Right; reset.Click += (o, e) => { Defaults(); ApplySettings(); SaveSettings(); AddLog("Ajustes restablecidos."); };
     sGame = SegRow(p, 70, "Modo de juego", "Qué juega el Automático: Ranked (oleadas) o ¡PLAY! (partida con jefe).", new[] { "Ranked", "Play" });
-    sStrat = SegRow(p, 152, "Estrategia", "Patrón aprendido se adelanta a las oleadas grabadas de Ranked.", new[] { "Por sí mismo", "Patrón aprendido" });
+    sStrat = SegRow(p, 152, "Estrategia", "Automático usa el patrón grabado solo si las misiones se repiten.", new[] { "Por sí mismo", "Automático", "Patrón" });
     tOne = ToggleRow(p, 234, "Parar al terminar la partida", "Se detiene en la pantalla de resultados o al acabar una fase de Ranked.");
     tShots = ToggleRow(p, 316, "Capturas al recibir daño", "Cada vez que tocan la nave guarda el segundo anterior en la carpeta \"capturas\" (y al morir en Play).");
     tRec = ToggleRow(p, 398, "Grabar partidas", "Guarda la posición de enemigos y balas en \"partidas\". Sirve para aprender el patrón de Ranked.");
@@ -699,7 +700,7 @@ class MainForm : Form {
     shotsDir = tShots.On ? Path.Combine(baseDir, "capturas", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")) : "";
     bool auto = mode.Index == 0, one = tOne.On; int secs = (int)(sLimit.Value * 60);
     SpaceBot.GameMode = sGame.Index; SpaceBot.Strategy = sStrat.Index;
-    SpaceBot.RecordDir = (tRec.On || sStrat.Index == 1) ? Path.Combine(baseDir, "partidas") : "";
+    SpaceBot.RecordDir = (tRec.On || sStrat.Index > 0) ? Path.Combine(baseDir, "partidas") : "";
     SpaceBot.PatternDir = Path.Combine(baseDir, "partidas");
     SpaceBot.StopReq = false; SpaceBot.PauseReq = false; SpaceBot.Running = true; botStart = DateTime.Now;
     botThread = new Thread(() => {
@@ -708,7 +709,7 @@ class MainForm : Form {
       finally { SpaceBot.Running = false; }
     });
     botThread.IsBackground = true; botThread.Start();
-    AddLog("Bot en marcha (" + (auto ? "automático, " + (sGame.Index == 0 ? "Ranked" : "Play") : "solo jugar") + (sStrat.Index == 1 ? ", patrón aprendido" : "") + "). Funciona en segundo plano.");
+    AddLog("Bot en marcha (" + (auto ? "automático, " + (sGame.Index == 0 ? "Ranked" : "Play") : "solo jugar") + (sStrat.Index == 1 ? ", estrategia automática" : sStrat.Index == 2 ? ", patrón" : "") + "). Funciona en segundo plano.");
   }
   void StopBot() {
     if (!SpaceBot.Running) return;
@@ -729,7 +730,7 @@ class MainForm : Form {
     if (!tPrev.On) { preview.Img = null; preview.Invalidate(); }
   }
   void Defaults() {
-    mode.Set(0); sGame.Set(0); sStrat.Set(0); tOne.Set(false); tShots.Set(false); tRec.Set(true); tPrev.Set(true); tTop.Set(false);
+    mode.Set(0); sGame.Set(0); sStrat.Set(1); tOne.Set(false); tShots.Set(false); tRec.Set(true); tPrev.Set(true); tTop.Set(false);
     sAggr.Value = 0.6; sMargin.Value = 28; sLimit.Value = 0;
     foreach (var s in new[] { sAggr, sMargin, sLimit }) s.Invalidate();
   }
@@ -744,7 +745,7 @@ class MainForm : Form {
           case "modo": mode.Set(v == "1" ? 1 : 0); break;
           case "parar": tOne.Set(v == "1"); break;
           case "juego": sGame.Set(v == "1" ? 1 : 0); break;
-          case "estrategia": sStrat.Set(v == "1" ? 1 : 0); break;
+          case "estrategia": sStrat.Set(v == "2" ? 2 : v == "1" ? 1 : 0); break;
           case "grabar": tRec.Set(v == "1"); break;
           case "capturas": tShots.Set(v == "1"); break;
           case "vista": tPrev.Set(v == "1"); break;
