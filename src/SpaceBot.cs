@@ -129,7 +129,7 @@ public static class SpaceBot {
   static int prevDirX, prevDirY;
   // Grabador / impactos
   static bool phaseArmed; static int phaseNum; static double phaseStart, lastRecT, lastHitT = -9;
-  static long hitSaveAt; static System.IO.StreamWriter rec;
+  static long hitSaveAt; static bool hitLast; static double hitPrevX, hitPrevY, hitQuietUntil; static System.IO.StreamWriter rec;
   // Patron: filas [fase, t, tipo(0 bala / 1 enemigo), x, y, vx, vy, r]
   static System.Collections.Generic.List<double[]> pattern;
   static void OpenRecording() {
@@ -159,7 +159,7 @@ public static class SpaceBot {
     } catch (Exception ex) { Log("No se pudo analizar el patrón: " + ex.Message); }
   }
   static double prevTX = -9999, prevTY = -9999;
-  static long lastVidSig = 0;
+  static long lastVidSig = 0, rewSig = 0; static DateTime rewSince = DateTime.Now;
   static System.Diagnostics.Stopwatch clk = System.Diagnostics.Stopwatch.StartNew();
   static System.Collections.Generic.List<string> traces = new System.Collections.Generic.List<string>();
   static System.Text.StringBuilder trSb = new System.Text.StringBuilder(); static double trPos0, trLast; static int trK;
@@ -306,6 +306,14 @@ public static class SpaceBot {
     for (int x = 90; x <= 220; x += 4) { int l = Lum(x, 72); if (l > 25 && l < 140) mid++; }
     return bright >= 10 && bright <= 120 && mid >= 18;
   }
+  // Anuncio obligatorio "Ad 1 of 2" (el que da la fase 2): franja gris oscura arriba con la barra de progreso
+  // amarilla/gris en y=44. Ahi NO se intenta saltar (Esc o tocar el video lo pausan y se queda atascado).
+  static bool RewardedAd() {
+    int r, g, b, yel = 0, grey = 0;
+    for (int x = 72; x < 616; x += 8) { Rgb(x, 44, out r, out g, out b); if (r > 230 && g > 160 && g < 220 && b < 90) yel++; else if (r > 160 && r < 210 && Math.Abs(r - g) < 12 && Math.Abs(g - b) < 12) grey++; }
+    Rgb(300, 70, out r, out g, out b); bool strip = r > 30 && r < 70 && Math.Abs(r - b) < 15;
+    return strip && yel + grey > 55;
+  }
   // Boton "play" de un video de anuncio en pausa (triangulo blanco abajo a la izquierda del video)
   static bool PlayButton(out int ox, out int oy) {
     for (int cy = 690; cy <= 770; cy += 2) {
@@ -392,13 +400,13 @@ public static class SpaceBot {
         // Masa de fuego grande: explosiones. Si se mueve hacia abajo es que hay un enemigo
         // dentro (un caza en picado al que estamos dando). Se guarda con su tamano real (tipo 3).
         double rad3 = Math.Max(maxX - minX + 1, maxY - minY + 1) * CELL / 2.0;
-        outList.Add(new double[] { mx / mass, my / mass, 0, 0, Math.Min(rad3, 70), 3, rad3 });
+        outList.Add(new double[] { mx / mass, my / mass, 0, 0, Math.Min(rad3, 70), 3, rad3, (maxX - minX + 1) * CELL / 2.0, (maxY - minY + 1) * CELL / 2.0, 0 });
         continue;
       }
       if (cells > maxCells || mass < minMass) continue;
       double radius = Math.Max(maxX - minX + 1, maxY - minY + 1) * CELL / 2.0;
       double minHalf = Math.Min(maxX - minX + 1, maxY - minY + 1) * CELL / 2.0;   // medio lado corto (las balas son alargadas)
-      outList.Add(new double[] { mx / mass, my / mass, 0, defVy, radius, type, minHalf });
+      outList.Add(new double[] { mx / mass, my / mass, 0, defVy, radius, type, minHalf, (maxX - minX + 1) * CELL / 2.0, (maxY - minY + 1) * CELL / 2.0, 0 });   // ... medio ancho, medio alto, edad
     }
   }
 
@@ -436,7 +444,8 @@ public static class SpaceBot {
         double cy = n > 0 ? (double)ay / n : 0;
         // La nave mide ~44 px de ancho: una bala azul alargada (10 px) nunca pasa por nave
         int cw = cMaxX - cMinX + 2;
-        bool ok = n >= 12 && height >= 26 && height <= 80 && cw >= 30 && cw <= 80 && bot < PY1 - 6 && top > y0 && cy >= SHIP_MIN_Y - 10;
+        int maxSz = tracking ? 125 : 80;   // con escudo la nave es una burbuja azul mas grande
+        bool ok = n >= 12 && height >= 26 && height <= maxSz && cw >= 30 && cw <= maxSz && bot < PY1 - 6 && top > y0 && cy >= SHIP_MIN_Y - 10;
         if (ok) {
           double cx = (double)axs / n;   // centro real de los pixeles de este trozo
           double d = tracking ? Math.Abs(cx - sx) + Math.Abs(cy - sy) : -cy;  // sin seguimiento: la mas baja
@@ -627,7 +636,8 @@ public static class SpaceBot {
       }
 
       // 1) Nave
-      if (FindShip(haveShip, ref sx, ref sy)) {
+      // Tras 3 capturas sin verla se busca sin seguimiento (la mas baja), en vez de esperar a perderla del todo
+      if (FindShip(haveShip && lost < 3, ref sx, ref sy)) {
         if (!haveShip) {
           frozenSince = lastMoved = DateTime.Now; frozenX = sx; frozenY = sy; prevTX = prevTY = -9999; prevDirX = prevDirY = 0;
           // Gracia de 8 s solo si es una partida NUEVA (nave ausente >3 s). Si una "nave" falsa de un
@@ -698,13 +708,24 @@ public static class SpaceBot {
           // salta al final, donde aparece la X. Puede estar arriba a la izquierda o a la derecha.
           // Ronda de intentos cada 12 s: izquierda, derecha, "atras".
           // Video de anuncio EN PAUSA (triangulo de play): darle a play para que termine y salga la X
-          else if (unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > 8 && (DateTime.Now - lastPanelT).TotalSeconds > 60
+          else if (unk > 4 && (DateTime.Now - lastAdClick).TotalSeconds > (RewardedAd() ? 4 : 8) && ((DateTime.Now - lastPanelT).TotalSeconds > 60 || RewardedAd())
                    && (PlayButton(out ax, out ay) || (PausedVideo() && (ax = 68) > 0 && (ay = 756) > 0))) {   // grande o pequeno (video vertical)
             Log("Video de anuncio en pausa -> play");
             Click(ax, ay); lastAdClick = DateTime.Now; Thread.Sleep(2000);
           }
           // Nunca cerca de un panel de Ranked visto hace poco, nunca a ciegas sobre el banner de arriba,
           // y tras 5 min sin reconocer nada se deja de tocar (el juego podria haberse cerrado).
+          // Anuncio obligatorio "Ad N of M": no saltar. Solo si el video se congela mucho rato, un toque arriba
+          // del video (lejos de "Conoce mas") para que aparezcan sus controles y luego play.
+          else if (RewardedAd()) {
+            Status = "Anuncio obligatorio: espero a que termine";
+            long sig2 = 0; for (int yy = 150; yy <= 750; yy += 15) for (int xx3 = 160; xx3 <= 530; xx3 += 20) sig2 = sig2 * 31 + Lum(xx3, yy) / 8;
+            if (sig2 != rewSig) { rewSig = sig2; rewSince = DateTime.Now; }
+            else if ((DateTime.Now - rewSince).TotalSeconds > 25 && (DateTime.Now - lastAdClick).TotalSeconds > 25) {
+              Log("Anuncio obligatorio congelado -> toque arriba del video para que salga play");
+              Click(250, 230); lastAdClick = DateTime.Now; rewSince = DateTime.Now; Thread.Sleep(1500);
+            }
+          }
           else if (unk > 15 && unk < 300 && (DateTime.Now - lastAdClick).TotalSeconds > 10 && (DateTime.Now - lastPanelT).TotalSeconds > 60) {
             // Orden: primero tocar el video (si esta negro/congelado: es lo que mas veces lo desbloquea),
             // luego saltar izquierda, saltar derecha y "atras"
@@ -794,8 +815,10 @@ public static class SpaceBot {
           // Conservar siempre la velocidad conocida y suavizar segun el tiempo real transcurrido
           // (fotogramas repetidos o reloj a saltos ya no la ponen a 0 ni la reducen a la mitad)
           bl[2] = match[2]; bl[3] = match[3];
+          bool firstMatch = match.Length > 9 && match[9] == 0;   // primera vez que se empareja: velocidad real ya, sin suavizar
+          if (bl.Length > 9) bl[9] = (match.Length > 9 ? match[9] : 0) + 1;
           if (dtb > 0.004 && dtb < 0.3 && (Math.Abs(bl[0] - match[0]) + Math.Abs(bl[1] - match[1]) > 0.5 || dtb > 0.05)) {
-            double a = Math.Min(1.0, dtb / 0.08);
+            double a = firstMatch ? 1.0 : Math.Min(1.0, dtb / 0.08);
             bl[2] += a * ((bl[0] - match[0]) / dtb - bl[2]);
             bl[3] += a * ((bl[1] - match[1]) / dtb - bl[3]);
           }
@@ -918,6 +941,9 @@ public static class SpaceBot {
         double sc2 = reach + (sy - pk[1]) / 800.0;
         if (sc2 < starBest) { starBest = sc2; starX = px3; starY = Math.Max(pk[1] + pk[3] * Math.Min(tArr, 0.5), SHIP_MIN_Y); }
       }
+      // Enemigo a menos de 300 px por encima (o por debajo): no pegarse al fondo ni a las paredes
+      bool enemyLow = false;
+      foreach (var bl in hazards) if (bl[5] == 1 && bl[1] > sy - 300) { enemyLow = true; break; }
       double bestCost = double.MaxValue, bx = sx, by = sy, bestDanger = 0;
       double safeCost = double.MaxValue, safeX = sx, safeY = sy;
       double prevCost = double.MaxValue, prevCX = sx, prevCY = sy, prevDanger = 0;
@@ -928,7 +954,7 @@ public static class SpaceBot {
         // Simular el proximo segundo: la nave va hacia (cx,cy) a su velocidad maxima y
         // cada bala sigue su trayectoria medida. Choque pronto = peligro enorme.
         double dist = Math.Max(Math.Abs(dx), Math.Abs(dy));
-        double tFirst = 9, firstPen = 1; int nHits = 0;
+        double tFirst = 9, firstPen = 1; int nHits = 0; double minClear = 9999;
         bool sX = prevDirX != 0 && Math.Sign(dx) == prevDirX, sY = prevDirY != 0 && Math.Sign(dy) == prevDirY;
         foreach (var bl in hazards) {
           // Jefe grande: dispara bolas de fuego por su centro. Atacarle desde un lado
@@ -950,9 +976,13 @@ public static class SpaceBot {
                  near = hit + (diver ? 34 : (crowd >= 7 ? 14 : 26));
           // Enemigo ya cerca de la nave (aunque vaya lento): los cazas cambian de rumbo de golpe.
           // Zona de exclusion alrededor: no acercarse a menos de ~2 cuerpos.
+          // Medio ancho / medio alto reales del enemigo (dos naves apiladas ya no hacen un circulo de 115 px)
+          double hw = bl.Length > 8 ? bl[7] : bl[4], hh = bl.Length > 8 ? bl[8] : bl[4];
           if (bl[5] == 1) {
             double gx2 = Math.Abs(cx - bl[0]), gy2 = Math.Abs(cy - bl[1]);
-            double keep = bl[4] + 70;
+            double keep = hw + 70;
+            // Caza aparcado abajo o a la altura de la nave: puede salir disparado hacia arriba -> cono prohibido encima
+            if (bl[1] > cy - 30 && gx2 < hw + 90 && bl[1] - cy < 350) danger += 5000 * (1.0 - gx2 / (hw + 90));
             // Enemigo a la altura de la nave o por debajo: no se le puede disparar, solo estorba -> mas fuerte
             double kw = bl[1] > cy - 60 ? 6000 : 4000;
             if (gx2 < keep && gy2 < 200) danger += kw * (1.0 - gy2 / 200.0) * (1.0 - gx2 / keep);
@@ -960,7 +990,8 @@ public static class SpaceBot {
           // No quedarse en la vertical de algo que cae hacia la nave: cuanto mas cerca, mas urgente
           if (diver && bl[1] < cy) {
             double gap = cy - bl[1];
-            if (Math.Abs(cx - bl[0]) < hit + 10 && gap < 650) danger += 3000 * (1.0 - gap / 650.0);
+            double colW = bl[5] == 1 ? hw + 22 + 12 : hit + 10;
+            if (Math.Abs(cx - bl[0]) < colW && gap < 650) danger += 3000 * (1.0 - gap / 650.0);
           }
           // Atajo: si en 1,5 s no puede bajar hasta la trayectoria de la nave, no hace falta simular
           if (bl[1] + Math.Max(0, bl[3]) * 1.5 + near < Math.Min(sy, cy)) continue;
@@ -977,6 +1008,18 @@ public static class SpaceBot {
             double pys = sy + (sY || prevDirY == 0 ? 0 : prevDirY * shipVy * 0.5 * Math.Min(t, LATENCY)) + Math.Sign(dy) * Math.Min(Math.Abs(dy), vye * tmy);
             double ex = bl[0] + bl[2] * t - pxs, ey = bl[1] + bl[3] * t - pys;
             double d2 = ex * ex + ey * ey;
+            double clear = bl[5] == 1 ? Math.Max(Math.Abs(ex) - hw - 22, Math.Abs(ey) - hh - 19) : Math.Sqrt(d2) - hit;
+            if (clear < minClear) minClear = clear;
+            // Enemigos: caja con su ancho y alto reales + casco de la nave (22x19) + 8 px de margen
+            if (bl[5] == 1) {
+              if (Math.Abs(ex) < hw + 22 + 8 && Math.Abs(ey) < hh + 19 + 8) {
+                double pen1 = 2.0 - Math.Max(Math.Abs(ex) / (hw + 30), Math.Abs(ey) / (hh + 27));
+                if (t < tFirst) { tFirst = t; firstPen = pen1; }
+                nHits++; grazeT = -1; break;
+              }
+              if (grazeT < 0 && Math.Abs(ex) < hw + 22 + 30 && Math.Abs(ey) < hh + 19 + 30) grazeT = t;
+              continue;
+            }
             // Choque: circulo (la caja cuadrada sobrestimaba un 41 % en diagonal y tapaba huecos).
             // Se guarda el PRIMER choque del candidato: entre candidatos que chocan, gana el que choca mas tarde.
             if (d2 < hit * hit) {
@@ -1000,7 +1043,8 @@ public static class SpaceBot {
           if (Math.Abs(a[0] - cx) < Math.Max(10, a[1] * 0.7)) attack += 150 * a[2];
         double move = Math.Abs(dx) * 0.02 + Math.Abs(dy) * 0.02;
         // Abajo = mas tiempo para ver venir las balas. Con jefe en pantalla, todavia mas abajo.
-        double home = Math.Abs(cy - (boss ? SHIP_MAX_Y - 40 : HOME_Y)) * (boss ? 0.15 : 0.08)
+        double home = Math.Abs(cy - (boss && !enemyLow ? SHIP_MAX_Y - 40 : HOME_Y)) * (boss ? 0.15 : 0.08)
+                    + ((cx < PX0 + 70 || cx > PX1 - 70) && enemyLow ? 1500 : 0)   // no arrinconarse contra la pared con enemigos cerca
                     + Math.Max(0, Math.Abs(cx - (PX0 + PX1) / 2.0) - 170) * 0.6;   // no arrinconarse en los bordes
         double chase = targetX >= 0 ? Math.Min(Math.Abs(cx - targetX), 250) * ChaseW : 0;   // perseguir al enemigo objetivo
         // Premios (estrella azul = escudo): ir a por ellos. Si la trayectoria hacia este punto
@@ -1022,6 +1066,8 @@ public static class SpaceBot {
           if (danger > 150) { loot = 0; chase *= 0.3; }
         }
         double cost = danger - Math.Min(attack, 900) * (starOn ? 0.3 : 1.0) - loot + chase + move + home;
+        // Si este punto choca, no cuentan ataque/persecucion/premio: solo importa cuanta holgura deja
+        if (danger >= 20000) cost = danger - Math.Max(-80, Math.Min(80, minClear)) * 150 + move;
         // Compromiso: mantener la direccion elegida en el fotograma anterior. Sin esto, con dos huecos
         // parecidos (izquierda/derecha) el bot cambiaba de idea cada fotograma y la nave no se movia.
         if (prevDirX != 0 && Math.Sign(dx) == prevDirX) cost -= 120;
@@ -1070,15 +1116,21 @@ public static class SpaceBot {
       bool hitNow = false;
       foreach (var hz in hazards) {
         if (hz[5] == 3) continue;
-        double hr = hz[5] == 1 ? hz[4] * 0.7 + 18 : 22;
         double ddx = hz[0] - sx, ddy = hz[1] - sy;
-        if (ddx * ddx + ddy * ddy < hr * hr) { hitNow = true; break; }
+        if (hz[5] == 1) { double hw2 = hz.Length > 8 ? hz[7] : hz[4], hh2 = hz.Length > 8 ? hz[8] : hz[4]; if (Math.Abs(ddx) < hw2 + 14 && Math.Abs(ddy) < hh2 + 12) { hitNow = true; break; } }
+        else if (ddx * ddx + ddy * ddy < 22 * 22) { hitNow = true; break; }
       }
-      if (hitNow && (clk.Elapsed.TotalSeconds - lastHitT) > 1.2) {
+      // Evitar falsos impactos: nave vista de verdad (no estimada), sin saltos raros de posicion (escudo,
+      // re-enganche) en el ultimo medio segundo, y el contacto visto en 2 capturas seguidas
+      if (lost > 0 || Math.Abs(sx - hitPrevX) > 60 || Math.Abs(sy - hitPrevY) > 60) hitQuietUntil = clk.Elapsed.TotalSeconds + 0.5;
+      hitPrevX = sx; hitPrevY = sy;
+      bool hitOk = hitNow && hitLast && clk.Elapsed.TotalSeconds > hitQuietUntil;
+      hitLast = hitNow;
+      if (hitOk && (clk.Elapsed.TotalSeconds - lastHitT) > 1.2) {
         lastHitT = clk.Elapsed.TotalSeconds; Hits++;
         Log(string.Format("Impacto #{0} (fase {1}, {2:0.0} s)", Hits, phaseNum, tPhase));
         if (rec != null) rec.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1:0.00},hit,{2:0},{3:0},0,0,0", phaseNum, tPhase, sx, sy));
-        hitSaveAt = frames + 12;   // guardar el antes y un poco del despues
+        hitSaveAt = frames + 9;    // el anillo guarda 1 de cada 3 capturas: asi el golpe queda en el ultimo tercio
       }
 
       if (debugDir != null && debugDir.Length > 0 && frames % 3 == 0) {
