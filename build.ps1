@@ -7,7 +7,7 @@ $args = @("/nologo", "/nowarn:1690,649,219,414", "/codepage:65001", "/target:win
           "/out:MoonlySpaceWar.exe", "/r:System.Drawing.dll", "/r:System.Windows.Forms.dll")
 if (Test-Path "assets\logo.ico") { $args += "/win32icon:assets\logo.ico" }          # icono del .exe
 if (Test-Path "assets\logo.png") { $args += "/resource:assets\logo.png,logo.png" }  # logo dentro del panel
-$args += @("src\SpaceBot.cs", "src\Panel.cs")
+$args += (Get-ChildItem src\*.cs | ForEach-Object { $_.FullName })
 & $csc @args
 if ($LASTEXITCODE -ne 0) { throw "Error al compilar" }
 Write-Host "Listo: MoonlySpaceWar.exe"
