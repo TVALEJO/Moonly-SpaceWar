@@ -130,6 +130,34 @@ public static class SpaceBot {
   // Grabador / impactos
   static bool phaseArmed; static int phaseNum; static double phaseStart, lastRecT, lastHitT = -9;
   static long hitSaveAt; static System.IO.StreamWriter rec;
+  // Patron: filas [fase, t, tipo(0 bala / 1 enemigo), x, y, vx, vy, r]
+  static System.Collections.Generic.List<double[]> pattern;
+  static void OpenRecording() {
+    if (RecordDir == null || RecordDir.Length == 0) return;
+    try {
+      if (rec != null) { rec.Close(); rec = null; }
+      System.IO.Directory.CreateDirectory(RecordDir);
+      string rf = System.IO.Path.Combine(RecordDir, "partida_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".csv");
+      rec = new System.IO.StreamWriter(rf, false, System.Text.Encoding.UTF8); rec.AutoFlush = true;
+      rec.WriteLine("fase,t,tipo,x,y,vx,vy,r");
+      Log("Grabando en " + System.IO.Path.GetFileName(rf));
+    } catch (Exception ex) { Log("No se pudo crear la grabación: " + ex.Message); rec = null; }
+  }
+  // Estrategia: 0 = por si mismo, 1 = automatica (usa el patron solo si las misiones grabadas se repiten),
+  // 2 = patron siempre (usa lo que coincide entre misiones aunque el parecido sea bajo)
+  static void LoadPattern() {
+    pattern = null;
+    if (Strategy == 0 || GameMode != 0) return;
+    try {
+      double sim; int n;
+      Log("Analizando las misiones Ranked grabadas para ver si el patrón se repite...");
+      var pat = PatternLearner.Learn(PatternDir, Strategy == 2, out sim, out n);
+      if (n < 2) { Log("Patrón: hacen falta al menos 2 misiones grabadas (hay " + n + "). Juego por mí mismo mientras grabo."); return; }
+      string pct = (sim * 100).ToString("0");
+      if (pat == null) { Log("Patrón: las " + n + " misiones grabadas coinciden un " + pct + " % (hace falta " + (PatternLearner.MinSimilarity * 100).ToString("0") + " %). Ranked no repite las oleadas: juego por mí mismo."); return; }
+      pattern = pat; Log("Patrón aprendido de " + n + " misiones (" + pct + " % de parecido): " + pat.Count + " puntos que se repiten en todas.");
+    } catch (Exception ex) { Log("No se pudo analizar el patrón: " + ex.Message); }
+  }
   static double prevTX = -9999, prevTY = -9999;
   static long lastVidSig = 0;
   static System.Diagnostics.Stopwatch clk = System.Diagnostics.Stopwatch.StartNew();
@@ -466,15 +494,9 @@ public static class SpaceBot {
     DateTime start = DateTime.Now, lastLog = DateTime.Now; int frames = 0, lastFrames = 0;
     Log("Bot activo. F8 = pausa, F9 = parar.");
     Hits = 0; phaseNum = 0; phaseStart = clk.Elapsed.TotalSeconds;
-    if (RecordDir != null && RecordDir.Length > 0) {
-      try {
-        System.IO.Directory.CreateDirectory(RecordDir);
-        string rf = System.IO.Path.Combine(RecordDir, "partida_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".csv");
-        rec = new System.IO.StreamWriter(rf, false, System.Text.Encoding.UTF8); rec.AutoFlush = true;
-        rec.WriteLine("fase,t,tipo,x,y,vx,vy,r");
-        Log("Grabando la partida en " + rf);
-      } catch (Exception ex) { Log("No se pudo crear la grabación: " + ex.Message); rec = null; }
-    }
+    if (Strategy == 1) LoadPattern(); else pattern = null;
+    OpenRecording();
+
     DateTime lastPrev = DateTime.MinValue;
 
     while (true) {
@@ -525,6 +547,7 @@ public static class SpaceBot {
             Click(xs[k2], by2, holds[k2]); panelSeenN = 0;
             // Reloj de fase para el grabador: la fase empieza en la primera captura de juego tras este boton
             phaseArmed = true; phaseNum = btnNext ? phaseNum + 1 : 1;
+            if (!btnNext) OpenRecording();   // DESPEGAR / VOLVER AL MENU: cada mision en su propio archivo
             Thread.Sleep(2500);
           } else Thread.Sleep(400);
           lastKnown = DateTime.Now; lastPanelT = DateTime.Now; continue;
@@ -798,6 +821,23 @@ public static class SpaceBot {
         if (bl[5] == 1 && bl[4] <= 15 && Math.Abs(bl[3]) + Math.Abs(bl[2]) > 120) { var h = (double[])bl.Clone(); h[5] = 0; h[4] = Math.Max(h[4], 12); hazards.Add(h); continue; }
         hazards.Add(bl);
       }
+      // ---- Patron aprendido (Ranked): lo que se repite en todas las partidas grabadas ----
+      // Balas que el patron dice que pasaran por aqui en el proximo 1,5 s y que aun no se ven
+      // (salen por arriba, tapadas por explosiones...) se esquivan por adelantado.
+      double tPh = clk.Elapsed.TotalSeconds - phaseStart;
+      var predEnemies = new System.Collections.Generic.List<double[]>();
+      if (Strategy == 1 && GameMode == 0 && pattern != null && phaseNum > 0) {
+        foreach (var po in pattern) {
+          if ((int)po[0] != phaseNum || po[1] < tPh || po[1] > tPh + 1.5) continue;
+          double dtp = po[1] - tPh;
+          double nx = po[3] - po[5] * dtp, ny = po[4] - po[6] * dtp;   // donde deberia estar ahora para llegar a tiempo
+          bool seen = false;
+          foreach (var bl in cur) if (Math.Abs(bl[0] - po[3]) < 45 && Math.Abs(bl[1] - po[4]) < 45) { seen = true; break; }
+          if (seen) continue;
+          if (po[2] == 1) predEnemies.Add(new double[] { po[3], po[4], po[5], po[6], po[7], 1 });
+          else if (dtp < 1.2) hazards.Add(new double[] { nx, ny, po[5], po[6], Math.Max(6, po[7]), 0, Math.Max(6, po[7]) });
+        }
+      }
       // Cuantas balas hay cerca: con lluvia densa (jefe) se afina el margen para encontrar huecos
       int crowd = 0;
       foreach (var bl in hazards) if (bl[5] != 1 && Math.Abs(bl[0] - sx) < 220 && bl[1] > sy - 400 && bl[1] < sy + 60) crowd++;
@@ -824,6 +864,12 @@ public static class SpaceBot {
         aims.Add(new double[] { aimX, bl[4], w });
         double score = Math.Abs(aimX - sx) - (bl[1] - PY0) * 0.35;
         if (score < bestScore) { bestScore = score; targetX = aimX; targetY = bl[1]; }
+      }
+      // Patron aprendido: enemigos que van a aparecer pronto -> colocarse debajo antes de que salgan
+      foreach (var pe in predEnemies) aims.Add(new double[] { Math.Max(PX0 + 28, Math.Min(PX1 - 28, pe[0])), pe[4], 0.6 });
+      if (targetX < 0 && predEnemies.Count > 0) {
+        double bdist = double.MaxValue;
+        foreach (var pe in predEnemies) if (Math.Abs(pe[0] - sx) < bdist) { bdist = Math.Abs(pe[0] - sx); targetX = pe[0]; targetY = pe[1]; }
       }
       // Si estamos alineados con el mismo objetivo mas de 2,5 s y no desaparece, se descarta 8 s
       if (targetX >= 0 && Math.Abs(targetX - lockX) < 60 && Math.Abs(targetY - lockY) < 120) {
