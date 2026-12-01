@@ -74,8 +74,22 @@ public static class SpaceBot {
     bool coin = cr > 200 && cg > 140 && cb < 90;
     return light * 5 > n * 2 || coin;
   }
-  static void Click(int wx, int wy, int holdMs) {
-    if (wy < 120 && TopBannerZone()) { Log(string.Format("Clic en ({0},{1}) bloqueado: ahí arriba hay un banner de anuncio", wx, wy)); return; }
+  // Banner que llega a la mitad izquierda de la franja superior (claro o de color, no el juego oscuro)
+  static bool LeftBanner() {
+    if (px == null) return true;
+    int lit = 0, n = 0;
+    // cuenta: gris/blanco no negro (banner gris como el de Bre-B) o cualquier color claro. El fondo del
+    // juego es morado oscuro y un video negro tampoco cuenta
+    for (int x = PX0; x < 340; x += 6) for (int y = 50; y <= 90; y += 20) {
+      n++; int r, g, b; Rgb(x, y, out r, out g, out b);
+      int mx = Math.Max(r, Math.Max(g, b)), mn = Math.Min(r, Math.Min(g, b)), lum = (r + g + b) / 3;
+      if ((mx - mn < 25 && lum > 35) || lum > 120) lit++;
+    }
+    return lit * 4 > n;
+  }
+  static void Click(int wx, int wy, int holdMs) { Click(wx, wy, holdMs, false); }
+  static void Click(int wx, int wy, int holdMs, bool force) {
+    if (!force && wy < 120 && TopBannerZone()) { Log(string.Format("Clic en ({0},{1}) bloqueado: ahí arriba hay un banner de anuncio", wx, wy)); return; }
     IntPtr t = Target(); RECT a, b; GetWindowRect(hwnd, out a); GetWindowRect(t, out b);
     int cx = a.L + wx - b.L, cy = a.T + wy - b.T;
     IntPtr lp = (IntPtr)((cy << 16) | (cx & 0xFFFF));
@@ -311,10 +325,27 @@ public static class SpaceBot {
   // procesos de navegador hay; si tras el clic aparecen mas (o el navegador pasa al frente), ese sitio queda
   // prohibido para siempre y se dejan de hacer clics en anuncios durante 10 min (solo Esc o reiniciar el juego).
   static readonly string[] Browsers = { "chrome", "msedge", "opera", "opera_gx", "brave", "firefox", "vivaldi", "launcher" };
-  static int BrowserProcs() {
-    int n = 0;
-    foreach (var b in Browsers) { try { n += System.Diagnostics.Process.GetProcessesByName(b).Length; } catch { } }
-    return n;
+  // Huella de las ventanas visibles del navegador (identificador + titulo). Si un clic abre una pestana
+  // o una ventana nueva, la huella cambia (la pestana nueva cambia el titulo). No se cuentan procesos:
+  // Firefox y Chrome crean y cierran procesos solos y eso daba falsas alarmas.
+  delegate bool EnumWinProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWinProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  static string BrowserState() {
+    var pids = new System.Collections.Generic.List<int>();
+    foreach (var b in Browsers) { try { foreach (var p in System.Diagnostics.Process.GetProcessesByName(b)) pids.Add(p.Id); } catch { } }
+    var sb = new System.Text.StringBuilder();
+    if (pids.Count == 0) return "";
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (!pids.Contains((int)pid)) return true;
+      var t = new System.Text.StringBuilder(300); GetWindowText(h, t, 300);
+      if (t.Length > 0) sb.Append(h.ToInt64()).Append(':').Append(t.ToString()).Append('|');
+      return true;
+    }, IntPtr.Zero);
+    return sb.ToString();
   }
   static bool ForegroundIsBrowser() {
     try {
@@ -350,11 +381,17 @@ public static class SpaceBot {
     adClickTimes.RemoveAll(t => (DateTime.Now - t).TotalSeconds > 180);
     if (adClickTimes.Count >= 5) { Log("Demasiados clics en anuncios seguidos: paro de tocar 3 min."); adClicksBlockedUntil = DateTime.Now.AddMinutes(3); return false; }
     if (!NeutralAround(x, y, 22)) { Log(string.Format("({0},{1}) parece un botón del anuncio (con color): no lo toco", x, y)); forbidden.Add(new[] { x, y }); return false; }
-    int before = BrowserProcs(); bool fgBefore = ForegroundIsBrowser();
+    string before = BrowserState(); bool fgBefore = ForegroundIsBrowser();
     Log(string.Format("{0} en ({1},{2})", what, x, y));
-    Click(x, y, hold); adClickTimes.Add(DateTime.Now);
+    // force: la X o el boton ya se han reconocido; la franja de arriba no se bloquea aqui (la pastilla
+    // blanca "Reward granted" hacia creer que habia un banner y la X nunca se pulsaba)
+    // Solo en la esquina superior derecha y si la mitad izquierda de la franja NO es clara (un banner
+    // de anuncio ocupa todo el ancho; la pastilla "Reward granted" solo la derecha)
+    bool force = true;
+    if (y < 120 && (LeftBanner() || (x <= 500 && TopBannerZone()))) { Log(string.Format("({0},{1}) está en el banner de arriba: no lo toco", x, y)); forbidden.Add(new[] { x, y }); return false; }
+    Click(x, y, hold, force); adClickTimes.Add(DateTime.Now);
     Thread.Sleep(1800);
-    if (BrowserProcs() > before || (!fgBefore && ForegroundIsBrowser())) {
+    if (BrowserState() != before || (!fgBefore && ForegroundIsBrowser())) {
       BrowserOpens++; forbidden.Add(new[] { x, y });
       adClicksBlockedUntil = DateTime.Now.AddMinutes(10);
       Log(string.Format("¡Ese clic abrió el navegador! ({0},{1}) queda prohibido y no toco anuncios en 10 min.", x, y));
