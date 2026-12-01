@@ -1,5 +1,10 @@
 # Cambios
 
+## [2.1.1] - 2026-12-01
+
+### Corregido
+- Anuncios con botón gris de saltar (▶▶) en lugar de X: el bot lo detecta en cualquier parte de la pantalla y lo pulsa. Después espera la X sin tocar el vídeo ni pulsar Esc durante 20 s, para que no se pause ni se congele; si se pausa, solo le da a play.
+
 ## [2.1.0] - 2026-12-01
 
 ### Nuevo
