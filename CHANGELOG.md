@@ -1,5 +1,10 @@
 # Cambios
 
+## [2.3.1] - 2026-12-02
+
+### Corregido
+- **Publicación de versiones**: si la Release ya existía (por ejemplo, publicada a mano mientras GitHub Actions estaba caído), el flujo de publicación fallaba con "ya existe". Ahora la actualiza con el `.exe` compilado por GitHub. El bot es el mismo que en la 2.3.0.
+
 ## [2.3.0] - 2026-12-02
 
 ### Corregido
