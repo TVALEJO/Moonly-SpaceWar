@@ -1,5 +1,10 @@
 # Cambios
 
+## [2.2.2] - 2026-12-01
+
+### Cambiado
+- **Si RANKEDS no entra, el bot reinicia el juego solo**: cuando tras el anuncio vuelve 2 veces al menú sin empezar la misión, cierra el juego, lo abre con su acceso directo y vuelve a intentarlo. Si sigue sin entrar, lo reinicia otra vez cada 10 min hasta que Ranked funcione.
+
 ## [2.2.1] - 2026-12-01
 
 ### Corregido
