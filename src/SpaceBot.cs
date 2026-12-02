@@ -105,7 +105,7 @@ public static class SpaceBot {
     int cr, cg, cb; Rgb(118, 133, out cr, out cg, out cb);
     return cr > 200 && cg > 140 && cb < 90;
   }
-  static DateTime rankedPressT = DateTime.MinValue, rankedPauseUntil = DateTime.MinValue;
+  static DateTime rankedPressT = DateTime.MinValue, rankedPauseUntil = DateTime.MinValue, rankedRestartT = DateTime.MinValue;
   static int rankedBounces = 0, rankedPt = 0;
   static bool BannerEdge() {
     if (px == null) return true;
@@ -909,16 +909,28 @@ public static class SpaceBot {
           // tras 3 vueltas asi se espera 10 min en vez de ver anuncios sin parar.
           if (rankedPressT != DateTime.MinValue && (DateTime.Now - rankedPressT).TotalSeconds > 15 && lastPanelT < rankedPressT) {
             rankedBounces++; rankedPressT = DateTime.MinValue;
-            Log(string.Format("RANKEDS volvió al menú sin empezar la misión ({0} de 3)", rankedBounces));
-            if (rankedBounces >= 3) {
-              rankedBounces = 0; rankedPauseUntil = DateTime.Now.AddMinutes(10);
-              Log("El juego no deja entrar en Ranked ahora (vuelve al menú después del anuncio). Reintento en 10 min.");
+            Log(string.Format("RANKEDS volvió al menú sin empezar la misión ({0} de 2)", rankedBounces));
+            if (rankedBounces >= 2) {
+              rankedBounces = 0;
+              // Se cierra el juego y se vuelve a abrir (como mucho una vez cada 10 min, para no entrar en bucle)
+              if ((DateTime.Now - rankedRestartT).TotalMinutes >= 10) {
+                rankedRestartT = DateTime.Now;
+                if (RestartGame("RANKEDS vuelve al menú después del anuncio")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; continue; }
+              }
+              rankedPauseUntil = rankedRestartT.AddMinutes(10);
+              if (rankedPauseUntil < DateTime.Now.AddMinutes(1)) rankedPauseUntil = DateTime.Now.AddMinutes(10);
+              Log("Ranked sigue sin entrar después de reiniciar el juego. Vuelvo a reiniciarlo a las " + rankedPauseUntil.ToString("HH:mm") + ".");
             }
           }
           if (lastPanelT > rankedPressT && rankedPressT != DateTime.MinValue) { rankedBounces = 0; rankedPressT = DateTime.MinValue; }
-          if (DateTime.Now < rankedPauseUntil) {
-            Status = string.Format("Ranked no disponible ahora: reintento en {0} min", Math.Max(1, (int)Math.Ceiling((rankedPauseUntil - DateTime.Now).TotalMinutes)));
-            Thread.Sleep(1000); lastKnown = DateTime.Now; continue;
+          if (rankedPauseUntil != DateTime.MinValue) {
+            if (DateTime.Now < rankedPauseUntil) {
+              Status = string.Format("Ranked no entra: reinicio el juego en {0} min", Math.Max(1, (int)Math.Ceiling((rankedPauseUntil - DateTime.Now).TotalMinutes)));
+              Thread.Sleep(1000); lastKnown = DateTime.Now; continue;
+            }
+            // fin de la espera: se reinicia el juego y se vuelve a probar Ranked
+            rankedPauseUntil = DateTime.MinValue; rankedRestartT = DateTime.Now;
+            if (RestartGame("reintento de Ranked")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; continue; }
           }
           if ((DateTime.Now - lastPlayClick).TotalSeconds < 12) playTries++; else playTries = 0;
           if (playTries >= 3) { Status = "Menú: RANKEDS aún no responde (el anuncio no ha cargado), espero"; Thread.Sleep(15000); playTries = 0; }
