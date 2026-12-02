@@ -1,5 +1,24 @@
 # Cambios
 
+## [2.3.0] - 2026-12-02
+
+### Corregido
+- **El bot se quedaba parado en el menú sin entrar en Ranked**: al acabar el anuncio de RANKEDS el juego enseña el menú unos 2 s y después el panel de la misión. El bot miraba en ese instante, lo contaba como "rebote" y, con 2, reiniciaba el juego y esperaba 10 min sin hacer nada. Ahora solo decide con el menú quieto 4 s seguidos, y ya no hay esperas de 10 min.
+- **RANKEDS sin respuesta no es un fallo del clic**: el botón solo reacciona cuando el juego ya tiene cargado su anuncio (ni un clic real del ratón lo abre mientras tanto). El bot lo vuelve a tocar cada 20 s, sin reiniciar el juego.
+- **Anuncios confundidos con la partida**: en algunos anuncios (War Robots, vídeos) algo azul parecía la nave y el bot "jugaba" dentro del anuncio hasta 10 min. Ahora comprueba que se vea el fondo espacial del juego: en partida siempre hay al menos un 42 % de fondo; en esos anuncios, como mucho un 39 %. Sin fondo durante 5 s lo trata como anuncio y busca su X.
+- **El anuncio de RANKEDS ya no se cierra antes de tiempo**: si se cierra o se salta mientras el vídeo sigue, el juego no da la misión. El bot espera a que el anuncio quede quieto en su pantalla final y entonces pulsa la X.
+- **Tus clics dejaban de funcionar en el juego**: cada toque del bot hace que el juego "agarre" el ratón hasta que el toque termina. Si el bot se cerraba o se actualizaba a mitad de un toque, el juego se quedaba con el ratón agarrado y no respondía a tus clics. Ahora:
+  - cada toque se suelta siempre, pase lo que pase;
+  - al parar, pausar, cerrar, actualizar o reiniciar el juego, el bot suelta el ratón y las teclas;
+  - un vigilante revisa cada segundo (también con el bot parado) si el juego tiene el ratón agarrado sin que nadie pulse y, si es así, lo suelta;
+  - si tienes el botón del ratón pulsado sobre el juego, el bot espera a que lo sueltes antes de tocar;
+  - si un botón no responde, el bot suelta el ratón del juego antes de volver a tocarlo.
+- **DESPEGAR**: cada intento ya no crea un archivo de grabación nuevo (uno por misión).
+- El aviso de "la ventana del juego ha cambiado de tamaño" sale una vez, no cada segundo.
+
+### Nuevo
+- **Registro en archivo**: `registro.txt` junto al `.exe` (al pasar de 2 MB se guarda como `registro-anterior.txt`). Se queda en tu PC y sirve para ver después qué hizo el bot.
+
 ## [2.2.2] - 2026-12-01
 
 ### Cambiado

@@ -35,7 +35,29 @@ public static class SpaceBot {
   public static readonly object PrevLock = new object();
   public static Bitmap Preview;
   public static Action<string> Logger;
-  static void Log(string s) { if (Logger != null) Logger(DateTime.Now.ToString("HH:mm:ss") + "  " + s); }
+  // Registro tambien en un archivo junto al .exe (registro.txt; al pasar de 2 MB se guarda como
+  // registro-anterior.txt). Se queda en tu PC: sirve para ver despues que hizo el bot.
+  public static string LogFile;
+  static readonly object logLock = new object();
+  static void Log(string s) {
+    string line = DateTime.Now.ToString("HH:mm:ss") + "  " + s;
+    if (Logger != null) Logger(line);
+    WriteLogFile(line);
+  }
+  public static void WriteLogFile(string line) {
+    if (string.IsNullOrEmpty(LogFile)) return;
+    lock (logLock) {
+      try {
+        var fi = new System.IO.FileInfo(LogFile);
+        if (fi.Exists && fi.Length > 2 * 1024 * 1024) {
+          string old = System.IO.Path.Combine(fi.DirectoryName, "registro-anterior.txt");
+          if (System.IO.File.Exists(old)) System.IO.File.Delete(old);
+          System.IO.File.Move(LogFile, old);
+        }
+        System.IO.File.AppendAllText(LogFile, DateTime.Now.ToString("yyyy-MM-dd ") + line + Environment.NewLine);
+      } catch { }
+    }
+  }
   public static bool GameWindowExists() { return FindGame() != IntPtr.Zero; }
   static IntPtr FindGame() {
     foreach (var p in System.Diagnostics.Process.GetProcessesByName("crosvm"))
@@ -105,8 +127,14 @@ public static class SpaceBot {
     int cr, cg, cb; Rgb(118, 133, out cr, out cg, out cb);
     return cr > 200 && cg > 140 && cb < 90;
   }
-  static DateTime rankedPressT = DateTime.MinValue, rankedPauseUntil = DateTime.MinValue, rankedRestartT = DateTime.MinValue;
-  static int rankedBounces = 0, rankedPt = 0;
+  // RANKEDS: rankedPressT = toque pendiente de resultado; rankedLeft = tras el toque se salio del menu (anuncio);
+  // rankedAdT = cuando empezo ese anuncio; menuSinceT = desde cuando se ve el menu sin interrupcion
+  static DateTime rankedPressT = DateTime.MinValue, rankedRestartT = DateTime.MinValue, rankedAdT = DateTime.MinValue, menuSinceT = DateTime.MinValue;
+  static int rankedBounces = 0, rankedPt = 0, rankedNoResp = 0;
+  static bool rankedLeft = false;
+  // Anuncio que ha salido al pulsar RANKEDS y aun no ha dado la recompensa (no se cierra hasta que acabe)
+  static bool RankedAdPending() { return rankedPressT != DateTime.MinValue && rankedLeft && (DateTime.Now - rankedAdT).TotalMinutes < 6; }
+  static DateTime lowSpaceT = DateTime.MinValue; static bool spaceAdLogged = false;
   static bool BannerEdge() {
     if (px == null) return true;
     for (int y0 = 98; y0 <= 118; y0 += 2) {
@@ -123,14 +151,84 @@ public static class SpaceBot {
   static void Click(int wx, int wy, int holdMs) { Click(wx, wy, holdMs, false); }
   static void Click(int wx, int wy, int holdMs, bool force) {
     if (!force && wy < 120 && TopBannerZone()) { Log(string.Format("Clic en ({0},{1}) bloqueado: ahí arriba hay un banner de anuncio", wx, wy)); return; }
+    // Si tienes el boton del raton pulsado sobre el juego, el emulador mezclaria tu toque con el del bot
+    // y se quedaria con un dedo "puesto": se espera a que sueltes (hasta 3 s)
+    for (int i = 0; i < 100 && UserMouseOnGame(); i++) Thread.Sleep(30);
+    if (UserMouseOnGame()) return;
     IntPtr t = Target(); RECT a, b; GetWindowRect(hwnd, out a); GetWindowRect(t, out b);
     int cx = a.L + wx - b.L, cy = a.T + wy - b.T;
     IntPtr lp = (IntPtr)((cy << 16) | (cx & 0xFFFF));
-    PostMessage(t, 0x0200, IntPtr.Zero, lp);            // WM_MOUSEMOVE
-    Thread.Sleep(30);
-    PostMessage(t, 0x0201, (IntPtr)1, lp);              // WM_LBUTTONDOWN
-    for (int i = 0; i < holdMs / 30; i++) { Thread.Sleep(30); PostMessage(t, 0x0200, (IntPtr)1, lp); }
-    PostMessage(t, 0x0202, IntPtr.Zero, lp);            // WM_LBUTTONUP
+    inClick = true; lastLp = lp;
+    try {
+      PostMessage(t, 0x0200, IntPtr.Zero, lp);            // WM_MOUSEMOVE
+      Thread.Sleep(30);
+      PostMessage(t, 0x0201, (IntPtr)1, lp);              // WM_LBUTTONDOWN
+      for (int i = 0; i < holdMs / 30; i++) { Thread.Sleep(30); PostMessage(t, 0x0200, (IntPtr)1, lp); }
+    } finally {
+      PostMessage(t, 0x0202, IntPtr.Zero, lp);            // WM_LBUTTONUP: siempre, pase lo que pase
+      inClick = false;
+    }
+  }
+
+  // ---------- Raton del juego que se queda "agarrado" ----------
+  // Un WM_LBUTTONDOWN hace que el emulador capture el raton hasta su WM_LBUTTONUP. Si el UP se pierde
+  // (bot cerrado o actualizado a mitad de un toque, o un toque tuyo mezclado con el del bot), el juego
+  // se queda con el raton capturado y tus clics dejan de funcionar. Se vigila y se suelta.
+  [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
+    public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret;
+  }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO g);
+  [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+  static volatile bool inClick;
+  static IntPtr lastLp = IntPtr.Zero;
+  static int captureN = 0; static DateTime captureLogT = DateTime.MinValue;
+  static IntPtr GameWindow() {
+    if (hwnd != IntPtr.Zero && IsWindow(hwnd)) return hwnd;
+    try { return FindGame(); } catch { return IntPtr.Zero; }
+  }
+  // Boton fisico izquierdo o derecho (si tienes los botones intercambiados, el "izquierdo" es el fisico derecho)
+  static bool UserButtonDown() { return ((GetAsyncKeyState(0x01) | GetAsyncKeyState(0x02)) & 0x8000) != 0; }
+  static bool IsGameWindow(IntPtr top, IntPtr h) { return h != IntPtr.Zero && (h == top || IsChild(top, h)); }
+  // Tu boton izquierdo pulsado con el cursor encima del juego
+  static bool UserMouseOnGame() {
+    if (!UserButtonDown()) return false;
+    POINT p; if (!GetCursorPos(out p)) return false;
+    return IsGameWindow(hwnd, WindowFromPoint(p));
+  }
+  // Suelta todo lo que el bot pudo dejar pulsado: boton del raton, captura del raton y teclas
+  public static void ReleaseInput() {
+    try {
+      IntPtr top = GameWindow(); if (top == IntPtr.Zero) return;
+      IntPtr c = FindWindowEx(top, IntPtr.Zero, "CROSVM_1", null); if (c == IntPtr.Zero) c = top;
+      PostMessage(c, 0x0202, IntPtr.Zero, lastLp);            // WM_LBUTTONUP
+      PostMessage(c, 0x001F, IntPtr.Zero, IntPtr.Zero);       // WM_CANCELMODE: suelta la captura del raton
+      if (c != top) PostMessage(top, 0x001F, IntPtr.Zero, IntPtr.Zero);
+      foreach (ushort sc in new ushort[] { SC_W, SC_A, SC_S, SC_D, 0x01 }) {
+        held[sc] = false;
+        PostMessage(c, 0x0101u, (IntPtr)Vk(sc), (IntPtr)(1 | ((long)sc << 16) | (3L << 30)));   // WM_KEYUP
+      }
+    } catch { }
+  }
+  // Llamar ~1 vez por segundo. Si el juego tiene el raton capturado sin que nadie pulse (ni tu ni el bot)
+  // en 2 comprobaciones seguidas, lo suelta. Devuelve true si lo ha soltado.
+  public static bool FixStuckMouse() {
+    try {
+      IntPtr top = GameWindow(); if (top == IntPtr.Zero || inClick) { captureN = 0; return false; }
+      uint pid; uint tid = GetWindowThreadProcessId(top, out pid); if (tid == 0) return false;
+      var gi = new GUITHREADINFO(); gi.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+      if (!GetGUIThreadInfo(tid, ref gi)) return false;
+      bool stuck = IsGameWindow(top, gi.hwndCapture) && !UserButtonDown();
+      if (!stuck) { captureN = 0; return false; }
+      if (++captureN < 2) return false;
+      captureN = 0;
+      ReleaseInput();
+      if ((DateTime.Now - captureLogT).TotalSeconds > 60) { captureLogT = DateTime.Now; Log("El juego se había quedado con el ratón capturado (tus clics no funcionaban): lo suelto."); }
+      return true;
+    } catch { return false; }
   }
 
   const ushort SC_W = 0x11, SC_A = 0x1E, SC_S = 0x1F, SC_D = 0x20;
@@ -157,6 +255,7 @@ public static class SpaceBot {
     }
   }
   static void ReleaseAll() { Key(SC_W, false); Key(SC_A, false); Key(SC_S, false); Key(SC_D, false); }
+  static DateTime lastCaptureCheck = DateTime.MinValue;
 
   // Zona de juego dentro de la ventana (coordenadas de ventana)
   const int PX0 = 66, PX1 = 618, PY0 = 40, PY1 = 1025;
@@ -283,6 +382,32 @@ public static class SpaceBot {
     }
     TopY = light * 2 > n ? 115 : PY0;
   }
+  // Partida de verdad = fondo espacial morado oscuro. Medido en capturas reales: en partida siempre
+  // >= 42 % (tambien con jefes y explosiones); en los anuncios que atascaban el juego <= 39 %
+  // (video musical con su pantalla final, War Robots 13 %). Ver SpaceAd() en el bucle principal.
+  static int SpaceScore() {
+    int sp = 0, n = 0;
+    for (int y = 150; y < Math.Min(1000, H - 4); y += 16) for (int x = 70; x < Math.Min(616, W - 4); x += 16) {
+      int r, g, b; Rgb(x, y, out r, out g, out b); n++;
+      int lum = (r + g + b) / 3;
+      if ((b >= g + 20 && b >= r + 5 && lum < 120) || lum < 14) sp++;
+    }
+    return n > 0 ? sp * 100 / n : 100;
+  }
+  // Movimiento en pantalla: firma gruesa de luminosidad comparada con la de hace ~1 s.
+  // Sirve para saber si un anuncio sigue en video (se mueve) o ya esta en su pantalla final (quieta).
+  static int[] motionSig; static DateTime motionSigT = DateTime.MinValue, lastMotionT = DateTime.Now;
+  static void TrackMotion() {
+    if ((DateTime.Now - motionSigT).TotalMilliseconds < 700) return;
+    var s = new System.Collections.Generic.List<int>();
+    for (int y = 120; y < H - 30; y += 34) for (int x = PX0; x < PX1; x += 28) s.Add(Lum(x, y));
+    if (motionSig != null && motionSig.Length == s.Count) {
+      int diff = 0; for (int i = 0; i < s.Count; i++) if (Math.Abs(s[i] - motionSig[i]) > 18) diff++;
+      if (diff * 100 > s.Count * 2) lastMotionT = DateTime.Now;
+    }
+    motionSig = s.ToArray(); motionSigT = DateTime.Now;
+  }
+  static double StillSeconds() { return (DateTime.Now - lastMotionT).TotalSeconds; }
   static bool White(int x, int y) { int r, g, b; Rgb(x, y, out r, out g, out b); return r > 210 && g > 210 && b > 210; }
   static bool Cyan(int x, int y) { int r, g, b; Rgb(x, y, out r, out g, out b); return r < 60 && g > 180 && b > 200; }
   static bool Black(int x, int y) { int r, g, b; Rgb(x, y, out r, out g, out b); return r < 40 && g < 40 && b < 40; }
@@ -527,7 +652,7 @@ public static class SpaceBot {
     if (lnk == null) { Log("No encuentro el acceso directo de Space Shooter para reiniciarlo (" + why + ")."); return false; }
     Restarts++;
     Log("Reinicio el juego: " + why);
-    ReleaseAll();
+    ReleaseAll(); ReleaseInput();
     PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);   // WM_CLOSE
     for (int i = 0; i < 40 && FindGame() != IntPtr.Zero && !StopReq; i++) Thread.Sleep(500);
     Thread.Sleep(3000);
@@ -770,7 +895,7 @@ public static class SpaceBot {
     DateTime lastSnap = DateTime.MinValue;
     Bitmap[] ring = new Bitmap[30]; int ringPos = 0;
     var prevBullets = new System.Collections.Generic.List<double[]>(); double prevTime = 0;
-    bool f8Was = false;
+    bool f8Was = false, sizeWarned = false;
     double frozenX = -1, frozenY = -1; DateTime frozenSince = DateTime.Now;
     int unknownN = 0; DateTime lastUnknownSave = DateTime.MinValue;
     DateTime lastKnown = DateTime.Now, lastAdClick = DateTime.MinValue, mapSeen = DateTime.MinValue, lastPlayClick = DateTime.MinValue;
@@ -791,15 +916,18 @@ public static class SpaceBot {
       bool f8 = (GetAsyncKeyState(0x77) & 0x8000) != 0;          // F8: cambia al pulsar
       if (f8 && !f8Was) PauseReq = !PauseReq;
       f8Was = f8;
-      if (PauseReq != paused) { paused = PauseReq; ReleaseAll(); Log(paused ? "Pausado" : "Reanudado"); lastKnown = DateTime.Now; haveShip = false; }
+      if (PauseReq != paused) { paused = PauseReq; ReleaseAll(); if (paused) ReleaseInput(); Log(paused ? "Pausado" : "Reanudado"); lastKnown = DateTime.Now; haveShip = false; }
+      if ((DateTime.Now - lastCaptureCheck).TotalMilliseconds >= 1000) { lastCaptureCheck = DateTime.Now; FixStuckMouse(); }
       if (seconds > 0 && (DateTime.Now - start).TotalSeconds > seconds) { Log("Tiempo límite alcanzado."); break; }
       if (paused) { Status = "Pausado"; Thread.Sleep(50); continue; }
       if (IsIconic(hwnd)) { ReleaseAll(); lastKnown = DateTime.Now; haveShip = false; Status = "Juego minimizado: restáuralo (puede quedar detrás de otras ventanas)"; Thread.Sleep(500); continue; }
       if (GetWindowRect(hwnd, out rc) && (rc.R - rc.L != W || rc.B - rc.T != H)) {
-        Log("La ventana del juego ha cambiado de tamaño. Vuelve a ponerla a " + W + "x" + H + " o reinicia el bot.");
+        if (!sizeWarned) Log("La ventana del juego ha cambiado de tamaño (" + (rc.R - rc.L) + "x" + (rc.B - rc.T) + "). Vuelve a ponerla a " + W + "x" + H + " o reinicia el bot.");
+        sizeWarned = true;
         Status = "Ventana con otro tamaño"; ReleaseAll(); lastKnown = DateTime.Now; haveShip = false; Thread.Sleep(1000); continue;
       }
 
+      if (sizeWarned) { sizeWarned = false; Log("La ventana del juego vuelve a tener su tamaño."); }
       IntPtr hdc = gr.GetHdc(); PrintWindow(hwnd, hdc, 2); gr.ReleaseHdc(hdc);
       BitmapData bd = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
       stride = bd.Stride;
@@ -810,6 +938,16 @@ public static class SpaceBot {
       if ((DateTime.Now - lastLog).TotalSeconds >= 1) {   // fps reales del ultimo segundo
         Fps = (frames - lastFrames) / (DateTime.Now - lastLog).TotalSeconds; lastFrames = frames; lastLog = DateTime.Now;
       }
+      TrackMotion();
+      // Menu visto sin interrupcion y respuesta al toque de RANKEDS (se sale del menu = empieza su anuncio)
+      if (MainMenu()) { if (menuSinceT == DateTime.MinValue) menuSinceT = DateTime.Now; }
+      else {
+        menuSinceT = DateTime.MinValue;
+        if (rankedPressT != DateTime.MinValue && !rankedLeft) {
+          rankedLeft = true; rankedAdT = DateTime.Now; rankedNoResp = 0;
+          Log("RANKEDS respondió: sale su anuncio. No lo cierro hasta que termine (si no, no da la misión).");
+        }
+      }
       bool prevDue = WantPreview && (DateTime.Now - lastPrev).TotalMilliseconds > 120;
       if (prevDue) { lastPrev = DateTime.Now; MakePreview(bmp, null); }   // imagen sin marcas (menus, paneles...)
 
@@ -817,6 +955,11 @@ public static class SpaceBot {
       // no pulsar nada (ni Esc, que podria elegir "Salir"). Decide el usuario.
       if (MissionPanel()) {
         ReleaseAll(); haveShip = false;
+        if (rankedPressT != DateTime.MinValue) {
+          Log("RANKEDS funcionó: panel de la misión.");
+          rankedPressT = DateTime.MinValue; rankedLeft = false;
+        }
+        rankedBounces = 0; rankedNoResp = 0;
         // Ranked (modo offline por oleadas): en Automatico se sigue la mision sola.
         //  - "FASE N COMPLETADA" -> boton naranja de arriba "JUGAR FASE N+1" (nunca "SALIR", que es el azul de abajo)
         //  - "PUNTUACION FINAL"  -> boton naranja de abajo "VOLVER AL MENU"
@@ -831,10 +974,11 @@ public static class SpaceBot {
             int k2 = panelTries % xs.Length; panelTries++;
             int by2 = btnNext ? (panelTries % 2 == 0 ? 440 : 432) : (panelTries % 2 == 0 ? 492 : 486);
             if (panelTries > 1) Log(string.Format("  (intento {0}: toque en {1},{2} de {3} ms)", panelTries, xs[k2], by2, holds[k2]));
+            if (panelTries > 1) ReleaseInput();   // el toque anterior no surtio efecto: el juego podria tener un dedo "puesto"
             Click(xs[k2], by2, holds[k2]); panelSeenN = 0;
             // Reloj de fase para el grabador: la fase empieza en la primera captura de juego tras este boton
             phaseArmed = true; phaseNum = btnNext ? phaseNum + 1 : 1;
-            if (!btnNext) OpenRecording();   // DESPEGAR / VOLVER AL MENU: cada mision en su propio archivo
+            if (!btnNext && panelTries == 1) OpenRecording();   // DESPEGAR / VOLVER AL MENU: cada mision en su propio archivo
             Thread.Sleep(2500);
           } else Thread.Sleep(400);
           lastKnown = DateTime.Now; lastPanelT = DateTime.Now; continue;
@@ -904,41 +1048,39 @@ public static class SpaceBot {
           lastKnown = DateTime.Now; continue;
         }
         if (auto && inMenu) {
-          // RANKEDS abre primero un anuncio obligatorio. Si tras el anuncio el juego vuelve al menu sin
-          // mostrar el panel de la mision, Ranked no esta disponible ahora (lo hace igual tocando a mano):
-          // tras 3 vueltas asi se espera 10 min en vez de ver anuncios sin parar.
-          if (rankedPressT != DateTime.MinValue && (DateTime.Now - rankedPressT).TotalSeconds > 15 && lastPanelT < rankedPressT) {
-            rankedBounces++; rankedPressT = DateTime.MinValue;
-            Log(string.Format("RANKEDS volvió al menú sin empezar la misión ({0} de 2)", rankedBounces));
-            if (rankedBounces >= 2) {
-              rankedBounces = 0;
-              // Se cierra el juego y se vuelve a abrir (como mucho una vez cada 10 min, para no entrar en bucle)
-              if ((DateTime.Now - rankedRestartT).TotalMinutes >= 10) {
-                rankedRestartT = DateTime.Now;
-                if (RestartGame("RANKEDS vuelve al menú después del anuncio")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; continue; }
-              }
-              rankedPauseUntil = rankedRestartT.AddMinutes(10);
-              if (rankedPauseUntil < DateTime.Now.AddMinutes(1)) rankedPauseUntil = DateTime.Now.AddMinutes(10);
-              Log("Ranked sigue sin entrar después de reiniciar el juego. Vuelvo a reiniciarlo a las " + rankedPauseUntil.ToString("HH:mm") + ".");
+          // Al acabar el anuncio de RANKEDS el juego ensena el menu ~2 s y LUEGO el panel de la mision.
+          // Antes se miraba en ese instante y se contaba como "rebote": con 2 se reiniciaba el juego y se
+          // esperaban 10 min sin hacer nada. Ahora solo se decide con el menu quieto 4 s seguidos.
+          if ((DateTime.Now - menuSinceT).TotalSeconds < 4) { Status = "Menú principal"; Thread.Sleep(200); lastKnown = DateTime.Now; continue; }
+          // Toque sin respuesta: RANKEDS solo reacciona cuando el juego ya tiene cargado su anuncio con
+          // recompensa (comprobado: ni un clic real del raton lo abre mientras tanto). No es un fallo del
+          // clic ni un rebote: se vuelve a tocar cada 20 s, sin reiniciar nada.
+          if (rankedPressT != DateTime.MinValue && !rankedLeft && (DateTime.Now - rankedPressT).TotalSeconds > 8) {
+            rankedNoResp++; rankedPressT = DateTime.MinValue;
+            if (rankedNoResp == 1 || rankedNoResp % 15 == 0)
+              Log("RANKEDS aún no responde: el juego no tiene su anuncio cargado. Lo vuelvo a tocar cada 20 s.");
+          }
+          // Rebote de verdad: hubo anuncio y se volvio al menu sin panel de mision (el anuncio no dio la recompensa)
+          if (rankedPressT != DateTime.MinValue && rankedLeft) {
+            rankedBounces++; rankedPressT = DateTime.MinValue; rankedLeft = false;
+            Log(string.Format("RANKEDS volvió al menú sin empezar la misión ({0}): el anuncio no dio la recompensa. Lo intento otra vez.", rankedBounces));
+            // Reiniciar el juego solo si pasa muchas veces seguidas, y como mucho una vez cada 20 min
+            if (rankedBounces >= 4 && (DateTime.Now - rankedRestartT).TotalMinutes >= 20) {
+              rankedBounces = 0; rankedRestartT = DateTime.Now;
+              if (RestartGame("RANKEDS vuelve al menú una y otra vez")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; menuSinceT = DateTime.MinValue; continue; }
             }
           }
-          if (lastPanelT > rankedPressT && rankedPressT != DateTime.MinValue) { rankedBounces = 0; rankedPressT = DateTime.MinValue; }
-          if (rankedPauseUntil != DateTime.MinValue) {
-            if (DateTime.Now < rankedPauseUntil) {
-              Status = string.Format("Ranked no entra: reinicio el juego en {0} min", Math.Max(1, (int)Math.Ceiling((rankedPauseUntil - DateTime.Now).TotalMinutes)));
-              Thread.Sleep(1000); lastKnown = DateTime.Now; continue;
-            }
-            // fin de la espera: se reinicia el juego y se vuelve a probar Ranked
-            rankedPauseUntil = DateTime.MinValue; rankedRestartT = DateTime.Now;
-            if (RestartGame("reintento de Ranked")) { lastKnown = DateTime.Now; haveShip = false; lastAdClick = DateTime.Now; continue; }
-          }
-          if ((DateTime.Now - lastPlayClick).TotalSeconds < 12) playTries++; else playTries = 0;
-          if (playTries >= 3) { Status = "Menú: RANKEDS aún no responde (el anuncio no ha cargado), espero"; Thread.Sleep(15000); playTries = 0; }
-          else {
+          double waitS = rankedNoResp > 0 ? 20 : (rankedBounces > 0 ? 10 : 2);
+          if (rankedPressT == DateTime.MinValue && (DateTime.Now - lastPlayClick).TotalSeconds >= waitS) {
             // en la mitad del boton, sobre las letras, variando un poco el punto en cada intento
-            int[][] pts = { new[] { 343, 280 }, new[] { 330, 278 }, new[] { 358, 282 }, new[] { 343, 274 } };   // sobre las letras "RANKEDS" (ahi responde)
+            int[][] pts = { new[] { 343, 280 }, new[] { 330, 278 }, new[] { 358, 282 }, new[] { 343, 274 } };
             var pt = pts[rankedPt++ % pts.Length];
-            Log("Menú -> RANKEDS"); Click(pt[0], pt[1], 300); lastPlayClick = DateTime.Now; rankedPressT = DateTime.Now; Thread.Sleep(2500);
+            if (rankedNoResp == 0) Log("Menú -> RANKEDS");
+            Click(pt[0], pt[1], 300); lastPlayClick = DateTime.Now; rankedPressT = DateTime.Now; rankedLeft = false;
+            Thread.Sleep(500);
+          } else {
+            Status = rankedNoResp > 0 ? string.Format("RANKEDS esperando a que el juego cargue su anuncio (intento {0})", rankedNoResp + 1) : "Menú: RANKEDS pulsado";
+            Thread.Sleep(200);
           }
         }
         else { if (inMenu) Status = "Menú principal: empieza tú la partida"; Thread.Sleep(200); }
@@ -981,7 +1123,17 @@ public static class SpaceBot {
       // Durante la "prueba" (6 s cada 24 s) se juega de verdad, sin sospechas: si es partida, se veran
       // los disparos propios y se saldra del modo anuncio (antes dos condiciones se turnaban y no salia nunca)
       bool inProbe = (DateTime.Now - probeT).TotalSeconds < 6;
-      bool adSuspect = auto && haveShip && !inProbe && (DateTime.Now - shipT).TotalSeconds > 8 && ((DateTime.Now - frozenSince).TotalSeconds > 3 || ((DateTime.Now - lastOwnShot).TotalSeconds > 6 && (DateTime.Now - probeT).TotalSeconds > 6));
+      // Sin fondo espacial durante 5 s = no es la partida, aunque algo azul parezca la nave y se mueva
+      // (anuncio jugable de War Robots, videos...). Antes el bot "jugaba" dentro del anuncio 10 min.
+      bool spaceAd = false;
+      if (haveShip) {
+        int spc = SpaceScore();
+        if (spc < 34) { if (lowSpaceT == DateTime.MinValue) lowSpaceT = DateTime.Now; }
+        else if (spc >= 40) { lowSpaceT = DateTime.MinValue; spaceAdLogged = false; }
+        spaceAd = lowSpaceT != DateTime.MinValue && (DateTime.Now - lowSpaceT).TotalSeconds > 5;
+        if (spaceAd && !spaceAdLogged) { spaceAdLogged = true; Log("Esto no es la partida (no se ve el fondo espacial, " + spc + " %): es un anuncio."); }
+      } else lowSpaceT = DateTime.MinValue;
+      bool adSuspect = auto && haveShip && (spaceAd || (!inProbe && (DateTime.Now - shipT).TotalSeconds > 8 && ((DateTime.Now - frozenSince).TotalSeconds > 3 || ((DateTime.Now - lastOwnShot).TotalSeconds > 6 && (DateTime.Now - probeT).TotalSeconds > 6))));
       if (adSuspect && (DateTime.Now - probeT).TotalSeconds > 24) { probeT = DateTime.Now; frozenSince = DateTime.Now; }   // cada 24 s, 6 s de prueba
       if (!haveShip || adSuspect) {
         ReleaseAll(); Status = adSuspect ? "Anuncio (algo azul parece la nave)" : "Buscando la nave / anuncio";
@@ -1000,6 +1152,13 @@ public static class SpaceBot {
           if (unk > 600 && (DateTime.Now - lastRestartT).TotalSeconds > 600) {
             lastRestartT = DateTime.Now;
             if (RestartGame("10 min en una pantalla que no reconozco")) { lastKnown = DateTime.Now; haveShip = false; continue; }
+          }
+          // Anuncio de RANKEDS: si se cierra o se salta antes de terminar, el juego no da la mision y vuelve
+          // al menu (la X se ve desde el principio). Mientras el video se mueve no se toca nada; se cierra
+          // cuando queda quieto 4 s (pantalla final), igual que cuando lo dejas acabar a mano.
+          if (RankedAdPending() && StillSeconds() < 4) {
+            Status = "Anuncio de RANKEDS: espero a que termine para que cuente";
+            Thread.Sleep(15); continue;
           }
           // Primero el boton ▶| de saltar (anuncios jugables): si esta, va antes que cualquier "X", porque el
           // detector de X confunde letras del logo del anuncio con una X
@@ -1489,6 +1648,7 @@ public static class SpaceBot {
       });
     }
     ReleaseAll();
+    ReleaseInput();
     if (rec != null) { try { rec.Close(); } catch { } rec = null; }
     Status = "Detenido";
     Log("Bot detenido.");
