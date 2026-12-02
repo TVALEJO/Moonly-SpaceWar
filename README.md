@@ -27,12 +27,16 @@ Desde la 2.2.0 solo hay que descargarlo una vez. Al abrir el panel, y cada 30 mi
    - **Estrategia**: *Por sí mismo*, *Automático* (usa el patrón grabado solo si las misiones Ranked se repiten) o *Patrón*.
 4. Pulsa el interruptor de arriba a la derecha.
 
-Funciona en segundo plano: no usa tu ratón ni tu teclado. El juego puede quedar detrás de otras ventanas, pero **no minimizado**.
+Funciona en segundo plano: no usa tu ratón ni tu teclado. El juego puede quedar detrás de otras ventanas, pero **no minimizado**. Si el juego se queda con el ratón "agarrado" (tus clics no responden), el bot lo suelta solo en un par de segundos, también con el bot parado mientras el panel esté abierto.
 
 - **F8**: pausa / reanuda
 - **F9**: para el bot
 
 Otros ajustes: agresividad, margen de seguridad, límite de tiempo, **capturas al recibir daño** (en `capturas/`) y **grabar partidas** (en `partidas/`).
+
+Todo lo que hace el bot queda también en `registro.txt`, junto al `.exe`. Se queda en tu PC.
+
+**RANKEDS** solo reacciona cuando el juego ya tiene cargado su anuncio. Si no responde, el bot lo vuelve a tocar cada 20 s. El anuncio de RANKEDS se deja terminar: si se cierra antes, el juego no da la misión.
 
 ### ¿Ranked repite el patrón?
 

@@ -20,7 +20,7 @@ static class Theme {
     Card2 = Color.FromArgb(28, 28, 30), Border = Color.FromArgb(38, 38, 38), Text = Color.FromArgb(250, 250, 250),
     Sub = Color.FromArgb(161, 161, 170), Accent = Color.FromArgb(232, 70, 127), Purple = Color.FromArgb(145, 71, 255),
     Green = Color.FromArgb(83, 252, 24), Red = Color.FromArgb(242, 86, 86), Yellow = Color.FromArgb(245, 196, 66);
-  public const string AppVersion = "2.2.2";
+  public const string AppVersion = "2.3.0";
 
   // ---------- "Liquid glass": fondo negro con luces de color difuminadas detras del cristal ----------
   public static Form Root; static Bitmap scene;
@@ -438,6 +438,7 @@ class MainForm : Form {
     BuildTitleBar();
     LoadSettings();
     SpaceBot.Logger = s => logQ.Enqueue(s);
+    SpaceBot.LogFile = Path.Combine(baseDir, "registro.txt");
     ui = new System.Windows.Forms.Timer(); ui.Interval = 150; ui.Tick += (o, e) => Tick(); ui.Start();
     if (autoStart) Shown += (o, e) => { power.Set(true); StartBot(); };
     AddLog("Panel listo. Abre el juego y pulsa el interruptor de arriba a la derecha para empezar.");
@@ -472,6 +473,7 @@ class MainForm : Form {
     StopBot();
     for (int i = 0; i < 40 && SpaceBot.Running; i++) Thread.Sleep(100);   // suelta teclas antes de cerrar
     SaveSettings();
+    SpaceBot.ReleaseInput();
     try {
       Updater.Apply(newExe, wasRunning ? "--iniciar --actualizado" : "--actualizado");
       updTimer.Stop(); Application.Exit();
@@ -825,11 +827,18 @@ class MainForm : Form {
     AddLog("Captura guardada: " + f);
   }
 
-  void AddLog(string s) { logQ.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  " + s); }
+  void AddLog(string s) { string l = DateTime.Now.ToString("HH:mm:ss") + "  " + s; logQ.Enqueue(l); SpaceBot.WriteLogFile(l); }
 
   static string Dur(TimeSpan t) { return t.TotalHours >= 1 ? ((int)t.TotalHours).ToString() + ":" + t.ToString("mm\\:ss") : t.ToString("mm\\:ss"); }
 
+  // Con el bot parado tambien se vigila que el juego no se quede con el raton capturado
+  // (con el bot en marcha lo vigila el propio bot cada segundo)
+  DateTime mouseCheckT = DateTime.MinValue; volatile bool mouseChecking;
   void Tick() {
+    if (!SpaceBot.Running && !mouseChecking && (DateTime.Now - mouseCheckT).TotalSeconds >= 2) {
+      mouseCheckT = DateTime.Now; mouseChecking = true;
+      ThreadPool.QueueUserWorkItem(_ => { try { SpaceBot.FixStuckMouse(); } finally { mouseChecking = false; } });
+    }
     string s; bool any = false;
     while (logQ.TryDequeue(out s)) {
       if (logLines > 2000) { log.Clear(); logLines = 0; }
@@ -866,7 +875,8 @@ class MainForm : Form {
 
   protected override void OnFormClosing(FormClosingEventArgs e) {
     SpaceBot.StopReq = true;
-    if (botThread != null) botThread.Join(2000);
+    if (botThread != null) botThread.Join(4000);
+    SpaceBot.ReleaseInput();   // por si el bot no llego a terminar su toque: el juego no se queda con el raton
     SaveSettings();
     base.OnFormClosing(e);
   }
@@ -930,6 +940,9 @@ static class Program {
   [STAThread] static void Main() {
     SetProcessDPIAware();
     Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+    // Al salir por cualquier camino (cerrar, actualizar, error) se suelta el raton y las teclas del juego
+    AppDomain.CurrentDomain.ProcessExit += (o, e) => SpaceBot.ReleaseInput();
+    AppDomain.CurrentDomain.UnhandledException += (o, e) => SpaceBot.ReleaseInput();
     Application.Run(new MainForm());
   }
 }

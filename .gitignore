@@ -6,6 +6,8 @@
 # Datos personales de cada usuario (no se suben)
 ajustes.ini
 capturas/
+registro.txt
+registro-anterior.txt
 
 # Restos de pruebas
 *.log
