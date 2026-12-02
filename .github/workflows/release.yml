@@ -39,4 +39,13 @@ jobs:
           # Huella SHA-256 para que el actualizador del panel compruebe la descarga
           $hash = (Get-FileHash MoonlySpaceWar.exe -Algorithm SHA256).Hash.ToLower()
           Set-Content MoonlySpaceWar.exe.sha256 "$hash  MoonlySpaceWar.exe" -Encoding ascii -NoNewline
-          gh release create $tag MoonlySpaceWar.exe MoonlySpaceWar.exe.sha256 --title "Moonly SpaceWar $tag" --notes-file release-notes.md
+          # Si la Release ya existe (por ejemplo, publicada a mano durante una caida de GitHub Actions),
+          # se actualiza con el .exe compilado aqui en vez de fallar
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag MoonlySpaceWar.exe MoonlySpaceWar.exe.sha256 --clobber
+            gh release edit $tag --title "Moonly SpaceWar $tag" --notes-file release-notes.md
+          } else {
+            gh release create $tag MoonlySpaceWar.exe MoonlySpaceWar.exe.sha256 --title "Moonly SpaceWar $tag" --notes-file release-notes.md
+          }
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo publicar la Release $tag" }

@@ -20,7 +20,7 @@ static class Theme {
     Card2 = Color.FromArgb(28, 28, 30), Border = Color.FromArgb(38, 38, 38), Text = Color.FromArgb(250, 250, 250),
     Sub = Color.FromArgb(161, 161, 170), Accent = Color.FromArgb(232, 70, 127), Purple = Color.FromArgb(145, 71, 255),
     Green = Color.FromArgb(83, 252, 24), Red = Color.FromArgb(242, 86, 86), Yellow = Color.FromArgb(245, 196, 66);
-  public const string AppVersion = "2.3.0";
+  public const string AppVersion = "2.3.1";
 
   // ---------- "Liquid glass": fondo negro con luces de color difuminadas detras del cristal ----------
   public static Form Root; static Bitmap scene;
