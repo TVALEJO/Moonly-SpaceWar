@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" width="120" alt="Logo de Moonly SpaceWar"></p>
+
 # Moonly SpaceWar
 
 Bot para **Space Shooter** (Google Play Games en PC) con panel de control al estilo Moonly. Juega **Ranked** o **Play** solo: esquiva balas y enemigos, ataca, recoge las estrellas azules (escudo), pasa de fase y cierra los anuncios.
