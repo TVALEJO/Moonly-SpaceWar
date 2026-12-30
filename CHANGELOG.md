@@ -1,5 +1,14 @@
 # Cambios
 
+## [2.4.0] - 2026-12-30
+
+### Nuevo
+- **Panel nuevo, como la cabina de tu nave**: los mandos a la izquierda, las pantallas a la derecha y, en medio, la nave volando por la nebulosa. Con el bot parado todo está en calma, en azul y morado; al encenderlo, la nebulosa arde en rojo y la nave esquiva, dispara y derriba enemigos.
+- El fondo se para cuando la ventana no está delante y respeta «Efectos de animación» de Windows. Si la tarjeta gráfica no lo admite, queda un fondo fijo.
+- Encender y apagar el bot, pausar, capturar y abrir la carpeta están juntos, y cada ajuste tiene su icono.
+
+El bot juega igual que en la 2.3.1 y tus ajustes se conservan.
+
 ## [2.3.1] - 2026-12-02
 
 ### Corregido

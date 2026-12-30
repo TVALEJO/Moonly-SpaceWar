@@ -2,7 +2,7 @@
 
 # Moonly SpaceWar
 
-Bot para **Space Shooter** (Google Play Games en PC) con panel de control al estilo Moonly. Juega **Ranked** o **Play** solo: esquiva balas y enemigos, ataca, recoge las estrellas azules (escudo), pasa de fase y cierra los anuncios.
+Bot para **Space Shooter** (Google Play Games en PC) con un panel que es la cabina de tu nave. Juega **Ranked** o **Play** solo: esquiva balas y enemigos, ataca, recoge las estrellas azules (escudo), pasa de fase y cierra los anuncios.
 
 ## Descargar
 
@@ -21,13 +21,13 @@ Desde la 2.2.0 solo hay que descargarlo una vez. Al abrir el panel, y cada 30 mi
 ## Cómo usarlo
 
 1. Abre Space Shooter en Google Play Games.
-2. Abre `MoonlySpaceWar.exe` y elige el modo en el menú lateral:
+2. Abre `MoonlySpaceWar.exe` y elige el modo bajo los mandos:
    - **Automático**: entra en la partida, juega, pasa de fase, vuelve a empezar y cierra los anuncios.
    - **Solo jugar**: solo mueve la nave; los menús los manejas tú.
-3. En **Ajustes del bot** elige:
+3. En **Ajustes** elige:
    - **Modo de juego**: *Ranked* (RANKEDS → todas las fases que pueda → menú) o *Play* (¡PLAY! → nivel más alto desbloqueado).
    - **Estrategia**: *Por sí mismo*, *Automático* (usa el patrón grabado solo si las misiones Ranked se repiten) o *Patrón*.
-4. Pulsa el interruptor de arriba a la derecha.
+4. Pulsa **Encender el bot**.
 
 Funciona en segundo plano: no usa tu ratón ni tu teclado. El juego puede quedar detrás de otras ventanas, pero **no minimizado**. Si el juego se queda con el ratón "agarrado" (tus clics no responden), el bot lo suelta solo en un par de segundos, también con el bot parado mientras el panel esté abierto.
 
@@ -57,10 +57,11 @@ Estructura:
 | Archivo | Qué es |
 |---|---|
 | `src/SpaceBot.cs` | El bot: lee la pantalla, detecta nave, balas, enemigos y premios, planifica la esquiva y maneja menús y anuncios |
-| `src/Panel.cs` | El panel (WinForms dibujado a mano, estilo Moonly Stream) |
+| `src/Panel.cs` | El panel (WinForms dibujado a mano) |
+| `src/Sky.cs` | El fondo vivo: dibuja `assets/orion.frag` con OpenGL detrás de los paneles |
 | `src/Pattern.cs` | Compara las misiones grabadas y aprende el patrón si se repite |
 | `tools/PatternTool.cs` | Herramienta para estudiar grabaciones (`compare`, `shift`, `build`) |
-| `assets/` | Logo e icono de la app |
+| `assets/` | Logo, icono y fondo de la app |
 | `build.ps1` | Script de compilación |
 | `.github/workflows/` | CI: compila en cada push y publica la Release al crear un tag `vX.Y.Z` |
 
