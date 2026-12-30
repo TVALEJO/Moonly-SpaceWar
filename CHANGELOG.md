@@ -3,7 +3,8 @@
 ## [2.4.0] - 2026-12-30
 
 ### Nuevo
-- **Panel nuevo, como la cabina de tu nave**: los mandos a la izquierda, las pantallas a la derecha y, en medio, la nave volando por la nebulosa. Con el bot parado todo está en calma, en azul y morado; al encenderlo, la nebulosa arde en rojo y la nave esquiva, dispara y derriba enemigos.
+- **Panel nuevo, como la cabina de tu nave**: los mandos a la izquierda, las pantallas a la derecha y, en medio, la nave volando por la nebulosa. Con el bot parado todo está en calma, en azul y morado; al encenderlo, la nebulosa arde en rojo y la nave abre las alas, esquiva, dispara y derriba enemigos.
+- **Nave propia, en 3D**: proa partida en garra con un núcleo de energía en medio y alas de cuchillas con pintura viva, plegadas en calma y abiertas en combate. Se inclina al esquivar y su estela se curva con ella.
 - El fondo se para cuando la ventana no está delante y respeta «Efectos de animación» de Windows. Si la tarjeta gráfica no lo admite, queda un fondo fijo.
 - Encender y apagar el bot, pausar, capturar y abrir la carpeta están juntos, y cada ajuste tiene su icono.
 
