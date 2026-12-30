@@ -450,7 +450,7 @@ class MainForm : Form {
   }
   RectangleF lane;
   float[] Flight() {
-    float H = Math.Max(1, ClientSize.Height), half = (lane.Width / 2 - Theme.S(12)) / H, ship = Math.Min(0.15f, half * 0.62f);
+    float H = Math.Max(1, ClientSize.Height), half = (lane.Width / 2 - Theme.S(12)) / H, ship = Math.Min(0.165f, half * 0.72f);
     return new[] { (lane.X + lane.Width / 2 - ClientSize.Width / 2f) / H, -0.17f, ship, Math.Min(half, 0.32f) };
   }
 

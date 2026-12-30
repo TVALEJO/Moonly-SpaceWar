@@ -10,7 +10,7 @@ using System.Text;
 using System.Windows.Forms;
 
 class Sky : Control {
-  const float Detail = 0.9f; const int MaxSide = 1500, FrameMs = 33;
+  const float Detail = 1f; const int MaxSide = 1500, FrameMs = 33;
   public Func<float> Mood = () => 0f;                 // 0 en calma, 1 combatiendo
   public Func<float[]> Flight = () => new[] { 0f, -0.1f, 0.13f, 0.18f };   // centro (x, y), tamaño de la nave, medio carril
   public Func<IEnumerable<Plate>> Plates = () => new Plate[0];            // paneles: el lienzo dibuja su borde suave
